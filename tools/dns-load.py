@@ -114,8 +114,7 @@ def setup():
     api("/api/settings", {"upstream_dns": "172.30.254.2", "upstream_transport": "standard",
                           "favicon_fetching_enabled": "false", "onboarding_completed": "true"}, "PUT")
     if not any(item["name"] == "Load test" for item in api("/api/blocklists")):
-        blocklist = api("/api/blocklists", {"name": "Load test", "url": "http://172.30.254.2:8081/list"})
-        api(f"/api/blocklists/{blocklist['id']}/refresh", {}, "POST")
+        api("/api/blocklists", {"name": "Load test", "url": "http://172.30.254.2:8081/list"})
         for qtype, value in [("A", "192.0.2.20"), ("AAAA", "2001:db8::20")]:
             api("/api/dns-records", {"hostname": "printer.home", "type": qtype, "value": value})
     if os.environ.get("FARO_LOAD_PROFILES") == "1":

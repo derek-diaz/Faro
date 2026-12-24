@@ -142,7 +142,7 @@ export function Onboarding({ username, onComplete, onJoinExisting, themeMode, on
         }
         if (!existing) {
           const created = await api.createBlocklist({ name: selectedProtection.name, url: sourceURL, enabled: true, assign_to_default: true });
-          existing = { id: created.id, name: selectedProtection.name, url: sourceURL, enabled: true, entry_count: 0 };
+          existing = { id: created.id, name: selectedProtection.name, url: sourceURL, enabled: true, entry_count: created.entry_count };
           currentLists = [...currentLists, existing];
           setInstalled(currentLists);
         }

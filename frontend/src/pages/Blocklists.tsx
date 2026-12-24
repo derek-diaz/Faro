@@ -22,8 +22,8 @@ type BlocklistsProps = {
 };
 
 type View = "installed" | "available";
-type Notice = { tone: "success" | "error"; text: string } | null;
-type Installation = { id: string; name: string; stage: "Adding source" | "Downloading and checking domains" | "Updating Faro's library" };
+type Notice = { tone: "success" | "warning" | "error"; text: string } | null;
+type Installation = { id: string; name: string; stage: "Downloading and checking domains" | "Updating Faro's library" };
 
 const categoryIcons: Record<BlocklistCategory, LucideIcon> = {
   Everyday: ShieldCheck,
@@ -55,7 +55,8 @@ export function Blocklists({ blocklists, refresh, listID }: BlocklistsProps) {
 
   const enabledCount = blocklists.filter((blocklist) => blocklist.enabled).length;
   const entryCount = blocklists.reduce((total, blocklist) => total + (blocklist.entry_count ?? 0), 0);
-  const needsUpdate = blocklists.filter((blocklist) => isStale(blocklist.last_refreshed_at)).length;
+  const canUpdate = blocklists.some((blocklist) => blocklist.enabled && !blocklist.retired);
+  const needsUpdate = blocklists.filter((blocklist) => !blocklist.retired && isStale(blocklist.last_refreshed_at)).length;
   const available = useMemo(() => blocklistCatalog.filter((item) => !isInstalled(item, blocklists)), [blocklists]);
   const catalogProviders = useMemo(() => Array.from(new Set(blocklistCatalog.map((item) => item.provider))).sort((left, right) => left.localeCompare(right)), []);
   const catalogCandidates = available.filter((item) => {
@@ -75,21 +76,17 @@ export function Blocklists({ blocklists, refresh, listID }: BlocklistsProps) {
     if (installationLock.current) return;
     installationLock.current = true;
     const installingName = form.name.trim() || "Custom blocklist";
-    setInstalling({ id: "custom", name: installingName, stage: "Adding source" });
+    setInstalling({ id: "custom", name: installingName, stage: "Downloading and checking domains" });
     setNotice(null);
-    let created = false;
     try {
       const result = await api.createBlocklist({ ...form, assign_to_default: false });
-      created = true;
-      setInstalling({ id: "custom", name: installingName, stage: "Downloading and checking domains" });
-      await api.refreshBlocklist(result.id);
       setInstalling({ id: "custom", name: installingName, stage: "Updating Faro's library" });
       setForm({ name: "", url: "", enabled: true });
       setShowCustom(false);
       setView("installed");
-      setNotice({ tone: "success", text: `${form.name} was installed. Choose it from a Protection setup when you want to use it.` });
+      setNotice({ tone: "success", text: `Installed ${installingName} with ${formatNumber(result.entry_count)} domains. Choose it in Protection to start using it.` });
     } catch (error_) {
-      setNotice({ tone: "error", text: created ? "The list was added, but its first update failed. Try updating it from Installed." : errorMessage(error_, "Could not add the blocklist.") });
+      setNotice({ tone: "error", text: errorMessage(error_, "Could not add the blocklist.") });
     } finally {
       try {
         await refresh();
@@ -121,7 +118,7 @@ export function Blocklists({ blocklists, refresh, listID }: BlocklistsProps) {
       await refresh();
       setNotice({ tone: "success", text: `${blocklist.name} updated with ${formatNumber(result.entry_count)} entries.` });
     } catch (error_) {
-      setNotice({ tone: "error", text: errorMessage(error_, `Could not update ${blocklist.name}.`) });
+      setNotice({ tone: "error", text: `${blocklist.name} could not update. ${errorMessage(error_, "Try again later.")}` });
     } finally {
       setBusy(null);
     }
@@ -133,7 +130,10 @@ export function Blocklists({ blocklists, refresh, listID }: BlocklistsProps) {
     try {
       const result = await api.refreshBlocklists();
       await refresh();
-      setNotice({ tone: "success", text: `Updated ${result.updated} enabled list${result.updated === 1 ? "" : "s"} with ${formatNumber(result.entry_count)} entries.` });
+      const summary = `Updated ${result.updated} enabled list${result.updated === 1 ? "" : "s"} with ${formatNumber(result.entry_count)} entries.`;
+      setNotice(result.skipped?.length
+        ? { tone: "warning", text: `${summary} Skipped ${result.skipped.join(", ")} because the sources are retired or empty. Saved entries are unchanged for those lists.` }
+        : { tone: "success", text: summary });
     } catch (error_) {
       setNotice({ tone: "error", text: errorMessage(error_, "Could not update all blocklists.") });
     } finally {
@@ -144,20 +144,16 @@ export function Blocklists({ blocklists, refresh, listID }: BlocklistsProps) {
   async function installCatalog(item: CatalogBlocklist) {
     if (installationLock.current) return;
     installationLock.current = true;
-    setInstalling({ id: item.id, name: item.name, stage: "Adding source" });
+    setInstalling({ id: item.id, name: item.name, stage: "Downloading and checking domains" });
     setNotice(null);
-    let created = false;
     try {
       const result = await api.createBlocklist({ name: item.name, url: item.url, enabled: true, assign_to_default: false });
-      created = true;
-      setInstalling({ id: item.id, name: item.name, stage: "Downloading and checking domains" });
-      await api.refreshBlocklist(result.id);
       setInstalling({ id: item.id, name: item.name, stage: "Updating Faro's library" });
       await refresh();
-      setNotice({ tone: "success", text: `${item.name} was installed. Choose it from a Protection setup when you want to use it.` });
+      setNotice({ tone: "success", text: `Installed ${item.name} with ${formatNumber(result.entry_count)} domains. Choose it in Protection to start using it.` });
     } catch (error_) {
       await refresh();
-      setNotice({ tone: "error", text: created ? `${item.name} was added, but its first update failed.` : errorMessage(error_, `Could not install ${item.name}.`) });
+      setNotice({ tone: "error", text: errorMessage(error_, `Could not install ${item.name}.`) });
     } finally {
       setInstalling(null);
       installationLock.current = false;
@@ -187,7 +183,7 @@ export function Blocklists({ blocklists, refresh, listID }: BlocklistsProps) {
           <TabsTrigger value="available"     >Available <span>{available.length}</span></TabsTrigger>
         </TabsList>
         <div className="blocklist-primary-actions">
-          {view === "installed" && <Button variant="outline" type="button" className="secondary" disabled={updatingAll || isInstalling || enabledCount === 0} onClick={() => void refreshAll()}><RefreshCw className={updatingAll ? "spinning" : ""} size={16} /><span>{updatingAll ? "Updating" : "Update all"}</span></Button>}
+          {view === "installed" && <Button variant="outline" type="button" className="secondary" disabled={updatingAll || isInstalling || !canUpdate} onClick={() => void refreshAll()}><RefreshCw className={updatingAll ? "spinning" : ""} size={16} /><span>{updatingAll ? "Updating" : "Update all"}</span></Button>}
           <Button variant="default" type="button" disabled={isInstalling} onClick={() => setShowCustom(true)}><Plus size={16} /><span>Add custom</span></Button>
         </div>
       </div>
@@ -310,13 +306,17 @@ function InstalledBlocklistTable({ blocklists, isInstalling, busy, onToggle, onR
           <div><strong>{blocklist.name}</strong><span>{sourceLabel(blocklist.url)} · {usageLabel(blocklist.protection_count)}</span></div>
         </div>
         <div className="installed-list-metric"><strong>{formatNumber(blocklist.entry_count ?? 0)}</strong><span>entries</span></div>
-        <div className="installed-list-updated"><strong>{formatUpdated(blocklist.last_refreshed_at)}</strong><span className={isStale(blocklist.last_refreshed_at) ? "stale" : undefined}>{isStale(blocklist.last_refreshed_at) ? "Update recommended" : "Current"}</span></div>
+        <div className="installed-list-updated">
+          <strong>{formatUpdated(blocklist.last_refreshed_at)}</strong>
+          {blocklist.retired ? <span className="stale">Source retired</span>
+            : <span className={isStale(blocklist.last_refreshed_at) ? "stale" : undefined}>{isStale(blocklist.last_refreshed_at) ? "Update recommended" : "Current"}</span>}
+        </div>
         <label className="installed-list-status">
           <Switch checked={blocklist.enabled} disabled={isInstalling || busy === blocklist.id} onCheckedChange={() => void onToggle(blocklist)} aria-label={`${blocklist.enabled ? "Disable" : "Enable"} ${blocklist.name}`} />
           <span>{blocklist.enabled ? "Enabled" : "Paused"}</span>
         </label>
         <div className="installed-list-actions">
-          <Button variant="ghost" size="icon" type="button" title="Update now" aria-label={`Update ${blocklist.name}`} disabled={isInstalling || busy === blocklist.id} onClick={() => void onRefreshList(blocklist)}><RefreshCw className={busy === blocklist.id ? "spinning" : ""} size={16} /></Button>
+          {!blocklist.retired && <Button variant="ghost" size="icon" type="button" title="Update now" aria-label={`Update ${blocklist.name}`} disabled={isInstalling || busy === blocklist.id} onClick={() => void onRefreshList(blocklist)}><RefreshCw className={busy === blocklist.id ? "spinning" : ""} size={16} /></Button>}
           <Button variant="ghost" size="icon" type="button" className="blocklist-remove-button" title="Remove" aria-label={`Remove ${blocklist.name}`} disabled={isInstalling || busy === blocklist.id} onClick={() => onRequestRemoval(blocklist)}><Trash2 size={16} /></Button>
         </div>
       </article>)}

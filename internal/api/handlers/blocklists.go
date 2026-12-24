@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/derek/faro/internal/blocklists"
 	"github.com/derek/faro/internal/db"
 )
 
@@ -39,7 +40,18 @@ func (handler *Handler) listBlocklists(responseWriter http.ResponseWriter, reque
 		return
 	}
 	defer closeRows(rows)
-	writeRows(responseWriter, rows)
+	items, err := scanRows(rows)
+	if err != nil {
+		writeError(responseWriter, err)
+		return
+	}
+	for _, item := range items {
+		source, _ := item["url"].(string)
+		if blocklists.RetiredSource(source) {
+			item["retired"] = true
+		}
+	}
+	writeJSON(responseWriter, http.StatusOK, items)
 }
 
 func (handler *Handler) createBlocklist(responseWriter http.ResponseWriter, request *http.Request) {
@@ -59,6 +71,10 @@ func (handler *Handler) createBlocklist(responseWriter http.ResponseWriter, requ
 		writeBadRequest(responseWriter, err)
 		return
 	}
+	if blocklists.RetiredSource(sourceURL) {
+		writeBadRequest(responseWriter, blocklists.ErrRetiredSource)
+		return
+	}
 	var existingID int64
 	err = handler.store.DB.QueryRowContext(request.Context(), `
 		SELECT id FROM blocklists
@@ -73,27 +89,16 @@ func (handler *Handler) createBlocklist(responseWriter http.ResponseWriter, requ
 		writeError(responseWriter, err)
 		return
 	}
-	enabled := boolInt(input.Enabled == nil || *input.Enabled)
-	result, err := handler.store.DB.ExecContext(request.Context(), `INSERT INTO blocklists(name, url, enabled) VALUES(?, ?, ?)`, name, sourceURL, enabled)
-	if err != nil {
-		writeError(responseWriter, err)
-		return
-	}
-	id, err := result.LastInsertId()
-	if err != nil {
-		writeError(responseWriter, err)
-		return
-	}
+	enabled := input.Enabled == nil || *input.Enabled
 	assignToDefault := input.AssignToDefault == nil || *input.AssignToDefault
-	if enabled == 1 && assignToDefault {
-		if _, err := handler.store.DB.ExecContext(request.Context(), `
-			INSERT OR IGNORE INTO protection_blocklists(protection_id, blocklist_id)
-			SELECT id, ? FROM protection_profiles WHERE is_default = 1
-		`, id); err != nil {
-			_, _ = handler.store.DB.ExecContext(context.WithoutCancel(request.Context()), `DELETE FROM blocklists WHERE id = ?`, id)
-			writeError(responseWriter, err)
-			return
-		}
+	id, count, err := handler.refresher.Install(request.Context(), name, sourceURL, enabled, assignToDefault, handler.reloader.Apply)
+	if errors.Is(err, blocklists.ErrInvalidSource) {
+		writeJSON(responseWriter, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		writeError(responseWriter, err)
+		return
 	}
 	handler.recordEvent(request.Context(), eventInput{
 		Type:        "blocklist.installed",
@@ -103,7 +108,7 @@ func (handler *Handler) createBlocklist(responseWriter http.ResponseWriter, requ
 		Metadata:    map[string]any{"blocklist_id": id, "url": strings.TrimSpace(input.URL)},
 		Source:      "blocklists",
 	})
-	writeJSON(responseWriter, http.StatusCreated, map[string]any{"id": id})
+	writeJSON(responseWriter, http.StatusCreated, map[string]any{"id": id, "entry_count": count})
 }
 
 func (handler *Handler) blocklist(responseWriter http.ResponseWriter, request *http.Request) {
@@ -141,20 +146,24 @@ func (handler *Handler) refreshAllBlocklists(responseWriter http.ResponseWriter,
 		methodNotAllowed(responseWriter)
 		return
 	}
-	rows, err := handler.store.DB.QueryContext(request.Context(), `SELECT id FROM blocklists WHERE enabled = 1 ORDER BY id`)
+	rows, err := handler.store.DB.QueryContext(request.Context(), `SELECT id, name FROM blocklists WHERE enabled = 1 ORDER BY id`)
 	if err != nil {
 		writeError(responseWriter, err)
 		return
 	}
 	defer closeRows(rows)
-	ids := make([]int64, 0)
+	type list struct {
+		id   int64
+		name string
+	}
+	var lists []list
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var item list
+		if err := rows.Scan(&item.id, &item.name); err != nil {
 			writeError(responseWriter, err)
 			return
 		}
-		ids = append(ids, id)
+		lists = append(lists, item)
 	}
 	if err := rows.Err(); err != nil {
 		writeError(responseWriter, err)
@@ -162,24 +171,35 @@ func (handler *Handler) refreshAllBlocklists(responseWriter http.ResponseWriter,
 	}
 	totalEntries := 0
 	updated := 0
-	for _, id := range ids {
-		count, err := handler.refresher.RefreshAndApply(request.Context(), id, handler.reloader.Apply)
+	skipped := make([]string, 0)
+	for _, item := range lists {
+		count, err := handler.refresher.RefreshAndApply(request.Context(), item.id, handler.reloader.Apply)
+		if errors.Is(err, blocklists.ErrRetiredSource) || errors.Is(err, blocklists.ErrEmptySource) {
+			skipped = append(skipped, item.name)
+			continue
+		}
 		if err != nil {
-			writeError(responseWriter, fmt.Errorf("refresh blocklist %d: %w", id, err))
+			writeError(responseWriter, fmt.Errorf("refresh %s: %w", item.name, err))
 			return
 		}
 		totalEntries += count
 		updated++
 	}
+	description := fmt.Sprintf("Refreshed %d enabled lists with %d domains.", updated, totalEntries)
+	severity, title := "success", "Blocklists updated"
+	if len(skipped) > 0 {
+		description += fmt.Sprintf(" Skipped %d retired or empty sources.", len(skipped))
+		severity, title = "warning", "Some blocklists were skipped"
+	}
 	handler.recordEvent(request.Context(), eventInput{
 		Type:        "blocklist.updated",
-		Severity:    "success",
-		Title:       "Blocklists updated",
-		Description: fmt.Sprintf("Refreshed %d enabled lists with %d domains.", updated, totalEntries),
-		Metadata:    map[string]any{"blocklist_count": updated, "entry_count": totalEntries},
+		Severity:    severity,
+		Title:       title,
+		Description: description,
+		Metadata:    map[string]any{"blocklist_count": updated, "entry_count": totalEntries, "skipped": len(skipped)},
 		Source:      "blocklists",
 	})
-	writeJSON(responseWriter, http.StatusOK, map[string]any{"updated": updated, "entry_count": totalEntries})
+	writeJSON(responseWriter, http.StatusOK, map[string]any{"updated": updated, "entry_count": totalEntries, "skipped": skipped})
 }
 
 func (handler *Handler) refreshBlocklist(responseWriter http.ResponseWriter, request *http.Request, idText string) {
@@ -193,6 +213,10 @@ func (handler *Handler) refreshBlocklist(responseWriter http.ResponseWriter, req
 		return
 	}
 	count, err := handler.refresher.RefreshAndApply(request.Context(), id, handler.reloader.Apply)
+	if errors.Is(err, blocklists.ErrRetiredSource) || errors.Is(err, blocklists.ErrEmptySource) {
+		writeJSON(responseWriter, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})
+		return
+	}
 	if err != nil {
 		writeError(responseWriter, err)
 		return
@@ -227,6 +251,10 @@ func (handler *Handler) updateBlocklist(responseWriter http.ResponseWriter, requ
 	previous, err := handler.readBlocklist(request.Context(), id)
 	if err != nil {
 		writeError(responseWriter, err)
+		return
+	}
+	if sourceURL != previous.URL && blocklists.RetiredSource(sourceURL) {
+		writeBadRequest(responseWriter, blocklists.ErrRetiredSource)
 		return
 	}
 	if _, err := handler.store.DB.ExecContext(request.Context(), `UPDATE blocklists SET name = ?, url = ?, enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, name, sourceURL, enabled, id); err != nil {

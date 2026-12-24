@@ -1,4 +1,4 @@
-import { packettaleBlocklists } from "./packettale";
+import { packettaleBlocklists } from "./packettale.ts";
 
 export type BlocklistCategory = "Everyday" | "Security" | "Privacy" | "Content" | "Network";
 
@@ -165,17 +165,6 @@ export const blocklistCatalog: CatalogBlocklist[] = [
     bestFor: "Extra scam protection",
     tags: ["Scams", "Fake shops"],
     url: hagezi("wildcard/fake-onlydomains.txt"),
-  },
-  {
-    id: "urlhaus",
-    name: "URLhaus Malware",
-    provider: "abuse.ch",
-    description: "Active malware-distribution hostnames collected by the URLhaus project.",
-    category: "Security",
-    compatibility: "Easy",
-    bestFor: "Blocking active malware delivery",
-    tags: ["Malware", "Threats"],
-    url: "https://urlhaus.abuse.ch/downloads/hostfile/",
   },
   {
     id: "phishing-army",

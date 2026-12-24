@@ -9,7 +9,7 @@ Open **Protection → Blocklists** to manage filtering sources. When creating a 
 1. Open **Protection → Blocklists → Available**.
 2. Search or filter by category. Read the source's description and compatibility guidance.
 3. Choose **Install** for the source you want.
-4. Wait for the download to finish.
+4. Wait while Faro downloads and validates the source. Faro saves the list and its domains together. If validation fails, the list stays out of **Installed**.
 5. Open **Installed** and check its status, entry count, and update time.
 6. Open **Protection**, edit Home or a custom setup, select the list, and save.
 
@@ -17,7 +17,7 @@ Start with one general-purpose source and add specialized lists as needed. This 
 
 ### Packettale
 
-In **Available**, choose **Packettale** in the **Provider** filter. Search for a topic such as phishing, smart TV tracking, or a regional ad filter. Install the categories you want, then select them in the protection setup for the intended devices.
+In **Available**, choose **Packettale** in the **Provider** filter. Search for a topic such as phishing, Roku trackers, or a regional ad filter. Install the categories you want, then select them in the protection setup for the intended devices.
 
 Packettale also offers bundles that combine several categories. One bundle can cover the same domains as its individual feeds or an existing list such as OISD Small. Whole-service lists such as Google services or remote access can disable those services for devices using that protection. [Packettale feed catalog](https://blocklist.packettale.com/feeds.md) · [Upstream sources](https://blocklist.packettale.com/sources.md)
 
@@ -42,4 +42,10 @@ Browser-extension filter lists can contain rules DNS cannot use. Use a hosts fil
 
 A shared source affects every setup using it. To change only one setup, deselect the list within that protection instead.
 
+**Source retired** means Faro no longer downloads that feed. Existing rules remain available until you pause or remove the list. **Update all** skips retired sources and empty downloads, names the skipped lists, and keeps their saved entries and last successful update times.
+
 **You are done when:** the list is installed, enabled, and selected in the intended protection. Make a fresh lookup for one of its domains and inspect the result in **Activity**.
+
+## Check the catalog before a release
+
+Run `make check-blocklists` from the repository root with Go and Node.js 24 installed. This downloads every available feed with up to three simultaneous requests, checks the same size and parsing rules as installation, and compares the Packettale catalog with the publisher's metadata. It can use substantial bandwidth. It does not install any lists or contact domains inside the feeds.

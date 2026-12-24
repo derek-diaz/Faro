@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,6 +38,57 @@ page.example##.advert
 	if !reflect.DeepEqual(domains, want) {
 		t.Fatalf("Parse() = %#v, want %#v", domains, want)
 	}
+}
+
+func TestInstallValidatesBeforeSaving(t *testing.T) {
+	var downloads atomic.Int32
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/gone":
+			w.WriteHeader(http.StatusGone)
+		case "/page":
+			w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+			_, _ = w.Write([]byte("<html>\nexample.org\n</html>"))
+		case "/invalid":
+			_, _ = w.Write([]byte("Access denied\n192.0.2.5\n! comment\n"))
+		case "/valid":
+			downloads.Add(1)
+			_, _ = w.Write([]byte("ads.example\n0.0.0.0 ads.example\n||other.example^\n"))
+		}
+	}))
+	defer source.Close()
+	store, err := db.Open(filepath.Join(t.TempDir(), "faro.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	r := Refresher{Store: store}
+	ctx := context.Background()
+	assertCounts := func(lists, entries, assignments int) {
+		t.Helper()
+		for table, want := range map[string]int{"blocklists": lists, "blocklist_entries": entries, "protection_blocklists": assignments} {
+			var got int
+			if err := store.DB.QueryRow("SELECT count(*) FROM " + table).Scan(&got); err != nil || got != want {
+				t.Fatalf("%s count = %d, want %d, err = %v", table, got, want, err)
+			}
+		}
+	}
+	for _, path := range []string{"/gone", "/empty", "/page", "/invalid"} {
+		if _, _, err := r.Install(ctx, "test", source.URL+path, true, true, nil); err == nil {
+			t.Fatalf("installed invalid feed %s", path)
+		}
+		assertCounts(0, 0, 0)
+	}
+	reject := func(context.Context) error { return errors.New("DNS reload failed") }
+	if _, _, err := r.Install(ctx, "test", source.URL+"/valid", true, true, reject); err == nil {
+		t.Fatal("expected DNS failure")
+	}
+	assertCounts(0, 0, 0)
+	id, count, err := r.Install(ctx, "test", source.URL+"/valid", true, true, nil)
+	if err != nil || id == 0 || count != 2 || downloads.Load() != 2 {
+		t.Fatalf("id=%d entries=%d downloads=%d err=%v", id, count, downloads.Load(), err)
+	}
+	assertCounts(1, 2, 1)
 }
 
 func TestEmptyRefreshPreservesLastKnownGoodEntries(t *testing.T) {

@@ -202,7 +202,7 @@ export function ProtectionPage({ protections, blocklists, devices, refresh, onMa
       }
       setCreationStage(`Installing ${source.name}`);
       const result = await api.createBlocklist({ ...source, enabled: true, assign_to_default: false });
-      existing = { id: result.id, ...source, enabled: true, entry_count: 0, protection_count: 0 };
+      existing = { id: result.id, ...source, enabled: true, entry_count: result.entry_count, protection_count: 0 };
       installed.push(existing);
       setWizardBlocklists([...installed]);
       setPreparedSources((current) => [...new Set([...current, source.name])]);

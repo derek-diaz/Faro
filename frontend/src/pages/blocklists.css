@@ -86,6 +86,7 @@
   .catalog-blocklist-card.installing .catalog-install-button { color: var(--accent); background: var(--accent-soft); }
   .blocklist-notice { background: var(--accent-soft); color: var(--accent); border-color: var(--border); border-radius: 8px; font-weight: 450; }
   .blocklist-notice.error { background: var(--blocked-soft); color: var(--blocked); border-color: var(--blocked); }
+  .blocklist-notice.warning { background: var(--warn-soft); color: var(--warn); border-color: var(--warn); overflow-wrap: anywhere; }
   .blocklist-install-progress { background: var(--surface); border-color: var(--border); border-radius: 10px; box-shadow: none; padding: 16px; }
   .blocklist-install-spinner { color: var(--accent); background: var(--accent-soft); }
   .blocklist-install-progress strong { color: var(--ink); font-size: 14px; font-weight: 550; }

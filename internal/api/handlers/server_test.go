@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/derek/faro/internal/blocklists"
 	"github.com/derek/faro/internal/db"
 	faroversion "github.com/derek/faro/internal/version"
 )
@@ -279,6 +280,49 @@ func TestUpstreamCatalogPublishesEncryptedEndpoints(t *testing.T) {
 	}
 }
 
+func TestRefreshSkipsRetiredAndEmptyLists(t *testing.T) {
+	store, err := db.Open(filepath.Join(t.TempDir(), "faro.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/valid" {
+			_, _ = w.Write([]byte("fresh.example\n"))
+		}
+	}))
+	defer server.Close()
+	if _, err := store.DB.Exec(`INSERT INTO blocklists(id,name,url,enabled) VALUES
+		(1,'URLhaus Malware','https://urlhaus.abuse.ch/downloads/hostfile/',1),
+		(2,'Packettale Typosquatting','https://blocklist.packettale.com/typosquatting.domains.txt',1),
+		(3,'Empty',?,1),(4,'Working',?,1);
+		INSERT INTO blocklist_entries(blocklist_id,domain) VALUES
+		(1,'saved.example'),(2,'saved.example'),(3,'saved.example');`, server.URL+"/empty", server.URL+"/valid"); err != nil {
+		t.Fatal(err)
+	}
+	reloader := &testReloader{}
+	h := &Handler{store: store, refresher: blocklists.Refresher{Store: store}, reloader: reloader}
+	rec := httptest.NewRecorder()
+	h.refreshAllBlocklists(rec, httptest.NewRequest(http.MethodPost, "/api/blocklists/refresh", nil))
+	var result struct {
+		Updated int
+		Skipped []string
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil || result.Updated != 1 || len(result.Skipped) != 3 || reloader.calls != 1 {
+		t.Fatalf("bulk refresh returned %d %s, reloads %d", rec.Code, rec.Body, reloader.calls)
+	}
+	rec = httptest.NewRecorder()
+	h.listBlocklists(rec, httptest.NewRequest(http.MethodGet, "/api/blocklists", nil))
+	if bytes.Count(rec.Body.Bytes(), []byte(`"retired":true`)) != 2 || bytes.Count(rec.Body.Bytes(), []byte(`"entry_count":1`)) != 4 {
+		t.Fatalf("unexpected installed lists: %s", rec.Body)
+	}
+	var kept int
+	if err := store.DB.QueryRow(`SELECT count(*) FROM blocklist_entries e JOIN blocklists b ON b.id=e.blocklist_id
+		WHERE e.domain='saved.example' AND b.last_refreshed_at IS NULL`).Scan(&kept); err != nil || kept != 3 {
+		t.Fatalf("preserved %d sources, err=%v", kept, err)
+	}
+}
+
 func TestCreateBlocklistRejectsDuplicateSource(t *testing.T) {
 	handler, _ := newTestServer(t)
 	create := func(name, source string) *httptest.ResponseRecorder {
@@ -290,11 +334,22 @@ func TestCreateBlocklistRejectsDuplicateSource(t *testing.T) {
 		return response
 	}
 
-	first := create("Privacy list", "https://example.test/privacy.txt")
-	if first.Code != http.StatusCreated {
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("tracker.example\n"))
+	}))
+	defer source.Close()
+	empty := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer empty.Close()
+	if bad := create("Privacy list", empty.URL); bad.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("empty feed status %d: %s", bad.Code, bad.Body)
+	}
+	first := create("Privacy list", source.URL)
+	if first.Code != http.StatusCreated || !bytes.Contains(first.Body.Bytes(), []byte(`"entry_count":1`)) {
 		t.Fatalf("first create status = %d, body = %s", first.Code, first.Body.String())
 	}
-	duplicate := create("Another name", "https://example.test/privacy.txt")
+	duplicate := create("Another name", source.URL)
 	if duplicate.Code != http.StatusConflict {
 		t.Fatalf("duplicate create status = %d, want %d, body = %s", duplicate.Code, http.StatusConflict, duplicate.Body.String())
 	}

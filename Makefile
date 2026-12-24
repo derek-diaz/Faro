@@ -1,4 +1,4 @@
-.PHONY: up down logs dev dev-down dev-logs api-test frontend-build backend-build dns-reliability dns-test
+.PHONY: up down logs dev dev-down dev-logs api-test frontend-build backend-build dns-reliability dns-test check-blocklists
 
 up:
 	docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
@@ -20,6 +20,10 @@ dev-logs:
 
 api-test:
 	go test ./...
+
+check-blocklists:
+	FARO_CHECK_LIVE_FEEDS=1 go test -v -count=1 -parallel=3 ./internal/blocklists -run TestLiveCatalog
+	cd frontend && FARO_CHECK_LIVE_FEEDS=1 node --test tests/packettale.test.mjs
 
 dns-reliability:
 	bash tools/dns-reliability.sh

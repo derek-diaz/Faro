@@ -32,6 +32,7 @@ export type Blocklist = {
   id: number;
   name: string;
   url: string;
+  retired?: boolean;
   enabled: boolean;
   entry_count: number;
   protection_count?: number;
@@ -817,11 +818,11 @@ export const api = {
   deleteRecord: (id: number) => request<{ ok: boolean }>(`/api/dns-records/${id}`, { method: "DELETE" }),
   blocklists: () => request<Blocklist[]>("/api/blocklists"),
   createBlocklist: (blocklist: { name: string; url: string; enabled: boolean; assign_to_default?: boolean }) =>
-    request<{ id: number }>("/api/blocklists", { method: "POST", body: JSON.stringify(blocklist) }),
+    request<{ id: number; entry_count: number }>("/api/blocklists", { method: "POST", body: JSON.stringify(blocklist) }),
   updateBlocklist: (blocklist: Blocklist) =>
     request<{ ok: boolean }>(`/api/blocklists/${blocklist.id}`, { method: "PUT", body: JSON.stringify(blocklist) }),
   refreshBlocklist: (id: number) => request<{ entry_count: number }>(`/api/blocklists/${id}/refresh`, { method: "POST" }),
-  refreshBlocklists: () => request<{ updated: number; entry_count: number }>("/api/blocklists/refresh", { method: "POST" }),
+  refreshBlocklists: () => request<{ updated: number; entry_count: number; skipped?: string[] }>("/api/blocklists/refresh", { method: "POST" }),
   deleteBlocklist: (id: number) => request<{ ok: boolean }>(`/api/blocklists/${id}`, { method: "DELETE" }),
   protections: () => request<Protection[]>("/api/protections"),
   previewProtection: (id: number, rules: ProtectionRules, signal: AbortSignal) =>

@@ -49,8 +49,7 @@ const sections: Section[] = [
       ["phishing.domains.txt", "Phishing", "Blocks domains reported for impersonation and credential theft."],
       ["fraud.domains.txt", "Fraud & scams", "Blocks domains associated with fraudulent offers and scam sites."],
       ["cryptomining.domains.txt", "Cryptojacking", "Blocks domains used to mine cryptocurrency on visitors’ devices."],
-      ["stalkerware.domains.txt", "Stalkerware", "Blocks known domains used by software that covertly monitors devices."],
-      ["typosquatting.domains.txt", "Typosquatting", "Blocks lookalike domains that exploit common typing mistakes."],
+      ["suspicious.domains.txt", "Suspicious domains & spam", "Blocks domains that Packettale flags for suspicious activity or spam."],
     ],
   },
   {
@@ -59,7 +58,6 @@ const sections: Section[] = [
     feeds: [
       ["badware-hosting.domains.txt", "High-risk hosting", "Blocks hosting domains associated with abuse.", "Legitimate sites on shared hosts can also be affected."],
       ["dga.domains.txt", "Algorithmically generated domains", "Targets newly observed domain names classified as machine-generated.", "This large feed can include legitimate domains. Allow extra memory and time for reloads."],
-      ["risk.domains.txt", "Monitoring & risk policies", "Applies upstream policies for domains flagged for monitoring or elevated risk.", "A risk classification can include legitimate services."],
       ["malware-and-support.domains.txt", "Mixed security policies", "Combines broader upstream security policies covering malware and supporting services.", "Review blocked services before applying this list network-wide."],
     ],
   },
@@ -79,8 +77,6 @@ const sections: Section[] = [
       ["trackers-tiktok.domains.txt", "TikTok trackers", "Targets tracking endpoints associated with TikTok."],
       ["trackers-vivo.domains.txt", "Vivo trackers", "Filters tracking endpoints associated with Vivo phones."],
       ["trackers-xiaomi.domains.txt", "Xiaomi trackers", "Filters tracking endpoints associated with Xiaomi devices."],
-      ["game-console-ads.domains.txt", "Game console ads", "Blocks advertising domains used on game consoles."],
-      ["smart-tv.domains.txt", "Smart TV ads & tracking", "Blocks advertising and tracking domains used by smart TVs."],
     ],
   },
   {
@@ -95,9 +91,7 @@ const sections: Section[] = [
     category: "Content", compatibility: "Advanced", topic: "Content controls",
     bestFor: "Devices with content restrictions",
     feeds: [
-      ["groups/nsfw.txt", "Adult & violent content bundle", "Combines adult-content and graphic-violence categories."],
       ["adult.domains.txt", "Adult content", "Blocks domains categorized as pornography."],
-      ["violence.domains.txt", "Graphic violence", "Blocks domains categorized as gore or graphic violence."],
       ["groups/site-restrictions.txt", "Site restrictions bundle", "Combines gambling, piracy and search engines without SafeSearch."],
       ["gambling.domains.txt", "Gambling", "Blocks domains associated with gambling and betting."],
       ["piracy.domains.txt", "Piracy", "Blocks domains categorized as distributing unauthorized copies of media or software."],
@@ -112,13 +106,9 @@ const sections: Section[] = [
       ["social.domains.txt", "Social networks", "Restricts access to social networking services."],
       ["dating.domains.txt", "Dating services", "Restricts access to online dating platforms."],
       ["big-tech-google.domains.txt", "Google services", "Restricts domains used by Google services, including shared infrastructure."],
-      ["push-notifications.domains.txt", "Push notifications", "Blocks endpoints used to deliver app and browser notifications."],
       ["ai.domains.txt", "AI services", "Restricts domains used by AI tools and platforms."],
-      ["apple-bloat.domains.txt", "Apple apps & services", "Restricts selected Apple application and service domains."],
-      ["microsoft-bloat.domains.txt", "Microsoft apps & services", "Restricts selected Microsoft application and service domains."],
       ["chat-widgets.domains.txt", "Chat widgets", "Blocks embedded chat services, including website support chat."],
       ["cryptocurrency.domains.txt", "Cryptocurrency services", "Restricts access to cryptocurrency platforms and services."],
-      ["fonts.domains.txt", "Web fonts", "Blocks remote font providers. Sites may display fallback fonts."],
       ["marketing.domains.txt", "Marketing services", "Blocks domains used by marketing platforms."],
       ["referral-tracking.domains.txt", "Referral & affiliate links", "Blocks referral and affiliate tracking domains. Some shopping links may stop opening."],
     ],
@@ -132,7 +122,6 @@ const sections: Section[] = [
       ["url-shorteners.domains.txt", "URL shorteners", "Blocks link-shortening services, including links used in messages and QR codes."],
       ["encrypted-dns.domains.txt", "Encrypted DNS providers", "Restricts hostnames associated with encrypted DNS resolvers."],
       ["dns-resolvers.domains.txt", "DNS resolver hostnames", "Blocks listed public DNS resolver hostnames."],
-      ["free-hosting.domains.txt", "Free hosting services", "Restricts domains belonging to free hosting providers, including legitimate hosted sites."],
       ["remote-access.domains.txt", "Remote access", "Restricts domains used by remote desktop and support tools."],
       ["vpn-proxy.domains.txt", "VPN & proxy services", "Restricts known VPN and proxy service hostnames."],
     ],
@@ -142,9 +131,7 @@ const sections: Section[] = [
 function regionalFeeds(): Feed[] {
   const regions = [
     ["no", "Nordic"], ["pl", "Polish"], ["ko", "Korean"], ["vn", "Vietnamese"],
-    ["sv", "Swedish"], ["ir", "Persian"], ["mk", "Macedonian"], ["zh", "Chinese"],
-    ["id", "Indonesian"], ["tr", "Turkish"], ["hu", "Hungarian"], ["lt", "Lithuanian"],
-    ["he", "Hebrew"],
+    ["sv", "Swedish"], ["zh", "Chinese"], ["id", "Indonesian"],
   ];
   return regions.map(([code, region]) => [
     `regional-${code}.domains.txt`, `${region} ads & tracking`,

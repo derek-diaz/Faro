@@ -33,6 +33,24 @@ type Refresher struct {
 	DNSUpstreams []string
 }
 
+var (
+	ErrRetiredSource = errors.New("Faro no longer updates this source")
+	ErrEmptySource   = errors.New("the provider returned an empty file")
+	ErrInvalidSource = errors.New("could not validate blocklist")
+)
+
+// Match the former catalog URLs only. A custom source with the same name
+// or a different URL must remain usable.
+func RetiredSource(source string) bool {
+	switch strings.TrimSuffix(strings.TrimSpace(source), "/") {
+	case "https://urlhaus.abuse.ch/downloads/hostfile",
+		"https://blocklist.packettale.com/groups/nsfw.txt",
+		"https://blocklist.packettale.com/typosquatting.domains.txt":
+		return true
+	}
+	return false
+}
+
 type listSnapshot struct {
 	domains         []string
 	lastRefreshedAt sql.NullString
@@ -43,30 +61,104 @@ type listSnapshot struct {
 // Keep the comparison, apply and any rollback together, after the download.
 var applyMu sync.Mutex
 
-func (refresher Refresher) RefreshAndApply(ctx context.Context, id int64, apply func(context.Context) error) (int, error) {
-	var source string
-	if err := refresher.Store.DB.QueryRowContext(ctx, `SELECT url FROM blocklists WHERE id = ?`, id).Scan(&source); err != nil {
-		return 0, err
+func (refresher Refresher) download(ctx context.Context, source string) ([]string, error) {
+	if RetiredSource(source) {
+		return nil, ErrRetiredSource
 	}
-
 	body, err := refresher.openSource(ctx, source)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer func() { _ = body.Close() }()
 
 	limited := &io.LimitedReader{R: body, N: maxDownloadBytes + 1}
 	domains, err := Parse(limited)
+	if limited.N <= 0 {
+		return nil, fmt.Errorf("blocklist download exceeds %d MiB", maxDownloadBytes>>20)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if limited.N == maxDownloadBytes+1 {
+		return nil, ErrEmptySource
+	}
+	if len(domains) == 0 {
+		return nil, errors.New("the source returned no usable DNS domains")
+	}
+	return domains, nil
+}
+
+// Install downloads once. A source becomes visible only when all its entries
+// and any default protection assignment can commit together.
+func (refresher Refresher) Install(ctx context.Context, name, source string, enabled, assign bool, apply func(context.Context) error) (int64, int, error) {
+	domains, err := refresher.download(ctx, source)
+	if err != nil {
+		return 0, 0, fmt.Errorf("%w %q: %w", ErrInvalidSource, name, err)
+	}
+	applyMu.Lock()
+	defer applyMu.Unlock()
+	if err := refresher.requireSpace(domains); err != nil {
+		return 0, 0, err
+	}
+	tx, err := refresher.Store.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `INSERT INTO blocklists(name, url, enabled, last_refreshed_at)
+		VALUES(?, ?, ?, CURRENT_TIMESTAMP)`, name, source, enabled)
+	if err != nil {
+		return 0, 0, err
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return 0, 0, err
+	}
+	if err := replaceDomains(ctx, tx, id, domains); err != nil {
+		return 0, 0, err
+	}
+	if enabled && assign {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO protection_blocklists(protection_id, blocklist_id)
+			SELECT id, ? FROM protection_profiles WHERE is_default = 1`, id); err != nil {
+			return 0, 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, err
+	}
+	if enabled && assign && apply != nil {
+		if err := apply(ctx); err != nil {
+			rollbackCtx := context.WithoutCancel(ctx)
+			if _, undoErr := refresher.Store.DB.ExecContext(rollbackCtx, `DELETE FROM blocklists WHERE id = ?`, id); undoErr != nil {
+				return 0, 0, fmt.Errorf("apply blocklist: %w; undo installation: %v", err, undoErr)
+			}
+			_ = apply(rollbackCtx)
+			return 0, 0, fmt.Errorf("CoreDNS rejected the installation: %w", err)
+		}
+	}
+	return id, len(domains), nil
+}
+
+// Reserve room for the entries and indexes written in one transaction.
+func (refresher Refresher) requireSpace(sets ...[]string) error {
+	var estimate int64
+	for _, set := range sets {
+		for _, name := range set {
+			estimate += int64(4 * (len(name) + 32))
+		}
+	}
+	return db.RequireSpace(refresher.Store.Directory(), estimate)
+}
+
+func (refresher Refresher) RefreshAndApply(ctx context.Context, id int64, apply func(context.Context) error) (int, error) {
+	var source string
+	if err := refresher.Store.DB.QueryRowContext(ctx, `SELECT url FROM blocklists WHERE id = ?`, id).Scan(&source); err != nil {
+		return 0, err
+	}
+	domains, err := refresher.download(ctx, source)
 	if err != nil {
 		return 0, err
 	}
-	if limited.N <= 0 {
-		return 0, fmt.Errorf("blocklist download exceeds %d MiB", maxDownloadBytes>>20)
-	}
-	if len(domains) == 0 {
-		return 0, errors.New("blocklist contained no valid domains; keeping the last known good version")
-	}
-
 	applyMu.Lock()
 	defer applyMu.Unlock()
 	tx, err := refresher.Store.DB.BeginTx(ctx, nil)
@@ -88,15 +180,7 @@ func (refresher Refresher) RefreshAndApply(ctx context.Context, id int64, apply 
 		}
 		return len(domains), nil
 	}
-	// A single transaction rewrites the old and new entries and their indexes.
-	// Reserve room for those pages before replacing the working list.
-	var estimate int64
-	for _, set := range [][]string{snapshot.domains, domains} {
-		for _, name := range set {
-			estimate += int64(4 * (len(name) + 32))
-		}
-	}
-	if err := db.RequireSpace(refresher.Store.Directory(), estimate); err != nil {
+	if err := refresher.requireSpace(snapshot.domains, domains); err != nil {
 		return 0, fmt.Errorf("keeping existing blocklist: %w", err)
 	}
 	if err := replaceDomains(ctx, tx, id, domains); err != nil {
@@ -264,7 +348,15 @@ func (manager *Manager) refreshDue(ctx context.Context) (failed bool) {
 
 	for _, id := range ids {
 		if _, err := manager.Refresher.RefreshAndApply(ctx, id, manager.Apply); err != nil {
+			if errors.Is(err, ErrRetiredSource) {
+				continue
+			}
 			log.Printf("automatic blocklist refresh %d failed: %v", id, err)
+			if errors.Is(err, ErrEmptySource) {
+				// A publisher may temporarily have no entries. Check again on
+				// the normal schedule instead of requesting a fast retry.
+				continue
+			}
 			failed = true
 		}
 	}
@@ -329,6 +421,9 @@ func parseBlocklistLine(line string) (string, bool) {
 		return "", false
 	}
 	candidate = strings.TrimPrefix(candidate, ".")
+	if !strings.Contains(strings.TrimSuffix(candidate, "."), ".") || net.ParseIP(candidate) != nil {
+		return "", false
+	}
 	domain, err := db.NormalizeDomain(candidate)
 	return domain, err == nil
 }
@@ -344,10 +439,14 @@ func (refresher Refresher) openSource(ctx context.Context, source string) (io.Re
 	// Resolve downloads directly through Faro's configured public DNS upstreams.
 	// Docker's host resolver may point back to Faro and cannot answer while the
 	// DNS container is still coming up during installation or upgrade.
-	resolver := newBlocklistResolver(refresher.blocklistDNSUpstreams(ctx))
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.DialContext = blocklistDialContext(resolver)
-	client := &http.Client{Transport: transport, Timeout: 30 * time.Second}
+	client := &http.Client{Timeout: 30 * time.Second}
+	if refresher.Store != nil || len(refresher.DNSUpstreams) > 0 {
+		resolver := newBlocklistResolver(refresher.blocklistDNSUpstreams(ctx))
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.DialContext = blocklistDialContext(resolver)
+		defer transport.CloseIdleConnections()
+		client.Transport = transport
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -355,6 +454,10 @@ func (refresher Refresher) openSource(ctx context.Context, source string) (io.Re
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		_ = resp.Body.Close()
 		return nil, fmt.Errorf("download failed: %s", resp.Status)
+	}
+	if strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
+		_ = resp.Body.Close()
+		return nil, errors.New("the source returned a web page instead of a blocklist")
 	}
 	return resp.Body, nil
 }

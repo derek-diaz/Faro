@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -41,6 +43,23 @@ func run() error {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		log.Fatalf("create db dir: %v", err)
 	}
+
+	// Backups and schema changes can take minutes. Give the proxy an explicit
+	// startup response without exposing the database until initialization ends.
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	gate := &startupHandler{}
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           gate,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+	stopped := make(chan error, 1)
+	go func() { stopped <- srv.Serve(listener) }()
 
 	store, err := db.Open(dbPath)
 	if err != nil {
@@ -106,23 +125,31 @@ func run() error {
 	deviceClassifier := devicecatalog.NewClassifier(store, deviceCatalog)
 	startWorker(deviceClassifier.Run)
 
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           api.NewServer(store, reloader, upstreamMonitor, unifiManager, deviceClassifier, redundancyManager),
-		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    1 << 20,
-	}
-
+	handler := api.NewServer(store, reloader, upstreamMonitor, unifiManager, deviceClassifier, redundancyManager)
+	gate.ready.Store(&handler)
 	log.Printf("faro api listening on %s", addr)
 	// Returning runs worker cleanup before the deferred database close.
-	return serveUntilStopped(ctx, srv, srv.ListenAndServe)
+	return waitForShutdown(ctx, srv, stopped)
+}
+
+type startupHandler struct {
+	ready atomic.Pointer[http.Handler]
+}
+
+func (h *startupHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if handler := h.ready.Load(); handler != nil {
+		(*handler).ServeHTTP(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Retry-After", "5")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write([]byte(`{"error":"Faro is starting","code":"faro_starting"}`))
 }
 
 // The caller must not close shared resources until Shutdown has finished.
-func serveUntilStopped(ctx context.Context, srv *http.Server, serve func() error) error {
-	stopped := make(chan error, 1)
-	go func() { stopped <- serve() }()
+func waitForShutdown(ctx context.Context, srv *http.Server, stopped <-chan error) error {
 	select {
 	case err := <-stopped:
 		if errors.Is(err, http.ErrServerClosed) {

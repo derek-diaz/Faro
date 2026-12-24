@@ -7,7 +7,7 @@ FROM --platform=$BUILDPLATFORM golang:1.23-bookworm AS go-build
 ARG TARGETOS
 ARG TARGETARCH
 ARG BUILDARCH
-ARG FARO_VERSION=0.12.0
+ARG FARO_VERSION=0.12.1
 
 WORKDIR /app
 COPY go.mod go.sum* ./
@@ -47,7 +47,7 @@ RUN npm run build && \
 
 FROM debian:bookworm-slim
 
-ARG FARO_VERSION=0.12.0
+ARG FARO_VERSION=0.12.1
 
 LABEL org.opencontainers.image.title="Faro" \
       org.opencontainers.image.version="$FARO_VERSION" \
@@ -67,6 +67,7 @@ COPY docker/nginx.all-in-one.conf /etc/nginx/nginx.conf
 COPY docker/faro-proxy-headers.conf /etc/nginx/faro-proxy-headers.conf
 COPY docker/faro-entrypoint.sh /usr/local/bin/faro-entrypoint
 COPY docker/go-cpu-limit.sh /usr/local/lib/faro/go-cpu-limit.sh
+COPY docker/wait-for-api.sh /usr/local/lib/faro/wait-for-api.sh
 COPY docker/faro-healthcheck.sh /usr/local/bin/faro-healthcheck
 COPY coredns/sample-blocklist.txt /app/coredns/sample-blocklist.txt
 

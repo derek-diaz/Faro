@@ -389,6 +389,7 @@ func (store *Store) migrate(ctx context.Context) error {
 
 	backupPath := ""
 	if store.Path != ":memory:" {
+		log.Printf("database upgrade: preparing schema %d to %d", currentVersion, CurrentSchemaVersion)
 		backupPath, err = store.createMigrationBackup(ctx, currentVersion)
 		if err != nil {
 			return store.failWithoutRollback("could not create automatic pre-migration backup", err)
@@ -433,6 +434,9 @@ func (store *Store) migrate(ctx context.Context) error {
 		if err := store.setUpgradeState(ctx, state); err != nil {
 			return store.rollbackMigration(state, migration, backupPath, fmt.Errorf("record migration progress: %w", err))
 		}
+		if backupPath != "" {
+			log.Printf("database upgrade: applying migration %d/%d (%s)", migration.version, CurrentSchemaVersion, migration.name)
+		}
 		if store.migrationHook != nil {
 			if err := store.migrationHook(migration.version, migration.name); err != nil {
 				return store.rollbackMigration(state, migration, backupPath, err)
@@ -454,6 +458,7 @@ func (store *Store) migrate(ctx context.Context) error {
 		return store.rollbackMigration(state, migrationDefinitions[len(migrationDefinitions)-1], backupPath, fmt.Errorf("persist upgrade completion state: %w", err))
 	}
 	if backupPath != "" {
+		log.Printf("database upgrade: schema %d complete", CurrentSchemaVersion)
 		p, e := store.StoragePolicy(ctx)
 		if errors.Is(e, sql.ErrNoRows) {
 			p = DefaultStoragePolicy()
@@ -619,10 +624,12 @@ func (store *Store) createMigrationBackup(ctx context.Context, fromVersion int) 
 	if err := file.Close(); err != nil {
 		return "", err
 	}
+	log.Printf("database upgrade: copying %d MiB to %s before migration", (bytes+MiB-1)/MiB, backupPath)
 	if err := snapshotDatabase(ctx, store.DB, backupPath); err != nil {
 		_ = os.Remove(backupPath)
 		return "", err
 	}
+	log.Printf("database upgrade: verifying backup integrity, which can take several minutes on large databases")
 	if err := verifySQLiteSnapshot(backupPath); err != nil {
 		_ = os.Remove(backupPath)
 		return "", err
@@ -702,6 +709,7 @@ func (store *Store) rollbackMigration(state UpgradeState, migration migrationDef
 	restored := false
 	rollbackError := error(nil)
 	if backupPath != "" {
+		log.Printf("database upgrade: migration %d failed (%v), restoring verified backup", migration.version, cause)
 		_, rollbackError = restoreDatabaseFile(store.Path, backupPath)
 		restored = rollbackError == nil
 	}
@@ -834,6 +842,7 @@ func recoverInterruptedMigration(dbPath string) error {
 		_ = writeUpgradeState(upgradeStatePath(dbPath), state)
 		return fmt.Errorf("Faro database upgrade was interrupted and has no recovery backup; preserve %s and follow the documented manual recovery procedure", dbPath)
 	}
+	log.Printf("database upgrade: restoring backup after an interrupted migration")
 	if _, err := restoreDatabaseFile(dbPath, state.BackupPath); err != nil {
 		// Retain the recovery pointer and retry on the next startup.
 		state.Error = fmt.Sprintf("automatic recovery of interrupted upgrade failed: %v", err)

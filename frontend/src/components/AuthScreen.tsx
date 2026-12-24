@@ -252,14 +252,20 @@ function LoginRail() {
   );
 }
 
-type AuthLoadingProps = Pick<AuthScreenProps, "themeMode" | "onThemeModeChange"> & { readonly onRetry?: () => void };
+type AuthLoadingProps = Pick<AuthScreenProps, "themeMode" | "onThemeModeChange"> & {
+  readonly starting?: boolean;
+  readonly onRetry?: () => void;
+};
 
-export function AuthLoading({ themeMode, onThemeModeChange, onRetry }: AuthLoadingProps) {
+export function AuthLoading({ themeMode, onThemeModeChange, starting, onRetry }: AuthLoadingProps) {
   return <main className="auth-shell auth-loading-shell">
     <AppearanceMenu className="public-appearance-control" themeMode={themeMode} onThemeModeChange={onThemeModeChange} />
     <div className="auth-loading">
       <BrandLogo />
-      {onRetry ? <>
+      {starting ? <>
+        <h1>Faro is starting</h1>
+        <p role="status">Large database upgrades can take several minutes. This page will reconnect automatically.</p>
+      </> : onRetry ? <>
         <h1>Faro couldn’t connect</h1>
         <p role="alert">Check that the Faro server is running and reachable from this device.</p>
         <Button type="button" onClick={onRetry} autoFocus>Try again</Button>

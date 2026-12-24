@@ -669,9 +669,12 @@ function notifyUnauthorized(response: Response) {
   if (response.status === 401) window.dispatchEvent(new Event("faro:unauthorized"));
 }
 
+export class FaroStartingError extends Error {}
+
 async function ensureResponseOK(response: Response) {
   if (response.ok) return;
   const body = await response.json().catch(() => ({ error: response.statusText }));
+  if (response.status === 503 && body.code === "faro_starting") throw new FaroStartingError(body.error);
   throw new Error(body.error ?? response.statusText);
 }
 

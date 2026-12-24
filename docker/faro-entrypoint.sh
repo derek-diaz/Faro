@@ -86,38 +86,8 @@ faro-api &
 api_pid=$!
 echo "$api_pid" > /tmp/faro-api.pid
 
-api_ready=false
-for _ in $(seq 1 240); do
-  if ! kill -0 "$api_pid" 2>/dev/null; then
-    set +e
-    wait "$api_pid"
-    status=$?
-    set -e
-    show_upgrade_state
-    if [[ -s "$config_dir/Corefile" ]]; then
-      echo "Faro API is unavailable; starting the persisted DNS configuration" >&2
-      start_dns_stack
-      wait_for_dns_stack
-    fi
-    exit "$status"
-  fi
-  if curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1 && [[ -s "$config_dir/Corefile" ]]; then
-    api_ready=true
-    break
-  fi
-  sleep 0.25
-done
-
-if [[ "$api_ready" != "true" ]]; then
-  echo "Faro API did not produce a CoreDNS configuration within 60 seconds" >&2
-  show_upgrade_state
-  if [[ -s "$config_dir/Corefile" ]]; then
-    echo "Faro API is still unavailable; starting the persisted DNS configuration" >&2
-    start_dns_stack
-    wait_for_dns_stack
-  fi
-  exit 1
-fi
+source /usr/local/lib/faro/wait-for-api.sh
+wait_for_api_or_saved_dns "$api_pid" 60
 
 start_dns_stack
 

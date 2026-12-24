@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { api, type AuthStatus, type RedundancyPublicStatus } from "./api/client";
+import { api, FaroStartingError, type AuthStatus, type RedundancyPublicStatus } from "./api/client";
 import { AuthLoading, AuthScreen } from "./components/AuthScreen";
 import { applyThemeMode, persistThemeMode, readThemeMode, type ThemeMode } from "./theme";
 
@@ -36,22 +36,34 @@ function AppGate(appearanceProps: { themeMode: ThemeMode; onThemeModeChange: (mo
   const [redundancy, setRedundancy] = useState<RedundancyPublicStatus | null>(null);
   const [joiningExisting, setJoiningExisting] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [starting, setStarting] = useState(false);
   const [authError, setAuthError] = useState("");
 
   useEffect(() => {
     let active = true;
+    let retryTimer: number | undefined;
     Promise.all([
       api.authStatus(),
       api.redundancyPublic()
     ])
       .then(([status, redundancyStatus]) => { if (active) { setAuth(status); setRedundancy(redundancyStatus); } })
-      .catch((error_) => { if (active) setAuthError(error_ instanceof Error ? error_.message : "Faro API is unavailable."); });
+      .catch((error_) => {
+        if (!active) return;
+        if (error_ instanceof FaroStartingError) {
+          setStarting(true);
+          retryTimer = window.setTimeout(() => setAttempt((current) => current + 1), 5000);
+          return;
+        }
+        setStarting(false);
+        setAuthError(error_ instanceof Error ? error_.message : "Faro API is unavailable.");
+      });
     function unauthorized() {
       setAuth((current) => current ? { ...current, authenticated: false, username: undefined } : current);
     }
     window.addEventListener("faro:unauthorized", unauthorized);
     return () => {
       active = false;
+      window.clearTimeout(retryTimer);
       window.removeEventListener("faro:unauthorized", unauthorized);
     };
   }, [attempt]);
@@ -79,7 +91,7 @@ function AppGate(appearanceProps: { themeMode: ThemeMode; onThemeModeChange: (mo
       setAuthError("");
       setAttempt((current) => current + 1);
     }
-    return <AuthLoading {...appearanceProps} onRetry={authError ? retry : undefined} />;
+    return <AuthLoading {...appearanceProps} starting={starting} onRetry={authError ? retry : undefined} />;
   }
   if (redundancy.role === "replica") {
     return (

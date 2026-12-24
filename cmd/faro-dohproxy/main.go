@@ -22,16 +22,10 @@ func main() {
 	runtimePath := env("FARO_DOH_RUNTIME_PATH", filepath.Join(filepath.Dir(dbPath), "faro-doh.json"))
 	address := env("FARO_DOH_ADDR", dohproxy.DefaultAddress)
 
-	store, err := db.OpenReadOnly(dbPath)
-	if err != nil {
-		log.Fatalf("open Faro database read-only: %v", err)
-	}
-	defer func() { _ = store.Close() }()
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	config, err := initialRuntimeConfig(ctx, store, runtimePath)
+	config, err := initialRuntimeConfig(ctx, dbPath, runtimePath)
 	if err != nil {
 		log.Fatalf("load accepted encrypted DNS configuration: %v", err)
 	}
@@ -44,7 +38,7 @@ func main() {
 	<-ctx.Done()
 }
 
-func initialRuntimeConfig(ctx context.Context, store *db.Store, path string) (dohproxy.RuntimeConfig, error) {
+func initialRuntimeConfig(ctx context.Context, dbPath, path string) (dohproxy.RuntimeConfig, error) {
 	config, err := dohproxy.ReadRuntimeConfig(path)
 	if err == nil {
 		return config, nil
@@ -52,8 +46,13 @@ func initialRuntimeConfig(ctx context.Context, store *db.Store, path string) (do
 	if !errors.Is(err, fs.ErrNotExist) {
 		return dohproxy.RuntimeConfig{}, err
 	}
-	// The first API apply creates the accepted snapshot. This fallback only
-	// covers a fresh volume before that file exists.
+	// A saved configuration must work even while the API restores or upgrades
+	// SQLite. Only a first start without a snapshot needs a database reader.
+	store, err := db.OpenReadOnly(dbPath)
+	if err != nil {
+		return dohproxy.RuntimeConfig{}, err
+	}
+	defer store.Close()
 	return dohproxy.RuntimeConfigFromStore(ctx, store)
 }
 

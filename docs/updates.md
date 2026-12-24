@@ -22,6 +22,22 @@ Use this guide for Docker Compose. Unraid users should follow [the Unraid update
 
 Container replacement briefly interrupts this server. Your `faro-config` volume is kept. Before a database schema change, Faro creates an automatic migration backup too.
 
+## While a large database upgrades
+
+Leave Faro running. It copies the database, checks the copy for integrity, then applies migrations. Each step can take several minutes. The upgrade file still describes the previous release until verification finishes. The backup can stop growing while verification reads it.
+
+With a saved Corefile and DNS runtime configuration, Faro can serve DNS during startup. The UI reconnects automatically when the API is ready. A startup response of HTTP 503 keeps health checks from reporting success too early. Older images may show HTTP 502 and a 60-second warning while the API continues working.
+
+Check progress from the Compose folder using the default paths.
+
+```sh
+docker compose logs --since 1h faro 2>&1 | grep -Ei 'database upgrade|open db:|faro api' | tail -30
+docker compose exec -T faro sh -c 'df -h /config; cat /config/faro-upgrade.json; cat /proc/$(cat /tmp/faro-api.pid)/io'
+docker compose exec -T faro curl -fsS http://127.0.0.1:1787/healthz
+```
+
+Compare `rchar` and `wchar` a few minutes apart. Rising counters indicate activity. A short pause alone does not establish a failure. Wait for `complete` with the **new** schema version and a successful health check. If the API exits, reports a database error, or free space runs low, keep all database, journal and backup files and follow the troubleshooting steps below.
+
 ## Follow releases or pin a version
 
 By default, Compose uses `latest`. If you have set `FARO_VERSION` in `.env`, updates continue using that tag.

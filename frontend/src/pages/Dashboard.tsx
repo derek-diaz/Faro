@@ -3,7 +3,8 @@ import { Button } from "../components/ui/button";
 import { AlertTriangle, ArrowRight, ChevronRight, Database, Globe2, LifeBuoy, ListFilter, MonitorSmartphone, RadioTower } from "lucide-react";
 import { tableFeatures, useTable } from "@tanstack/react-table";
 import type { ColumnDef } from "@tanstack/react-table";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, type TroubleshootingTrial } from "../api/client";
 import type { CountItem, DashboardSummary, DNSQuery, Setting, WhatsNewItem } from "../api/client";
 import { DomainFavicon } from "@/components/DomainFavicon";
 import { LoadingState } from "@/components/LoadingState";
@@ -26,6 +27,8 @@ type DashboardProps = {
   onDomainSelect: (domain: string) => void;
   onDeviceSelect: (reference: string) => void;
   onViewActivity: () => void;
+  onToday: (scope: "dns" | "blocked" | "devices") => void;
+  onReviewTest: (id: number) => void;
   onViewHour: (from: string, to: string) => void;
   onViewServerHealth: () => void;
   onViewDnsHealth: () => void;
@@ -81,6 +84,16 @@ export function Dashboard(props: DashboardProps) {
         }}>View server health <ArrowRight size={15} aria-hidden="true" /></a>
       </section>}
 
+      {((summary.storage_level && summary.storage_level !== "normal") || (summary.activity_storage && summary.activity_storage.status !== "healthy")) &&
+        <section className="dashboard-replica-warning" role="status">
+          <AlertTriangle size={20} aria-hidden="true" />
+          <div><strong>{summary.activity_storage?.status === "paused" ? "History paused" : "Check storage"}</strong>
+            <p>{summary.activity_storage?.reason || "Storage level — " + summary.storage_level}. {summary.activity_storage?.status === "paused" && "Older requests may be lost as DNS logs rotate."}</p>
+          </div>
+          <Button variant="link" onClick={props.onViewDnsHealth}>Health &amp; data <ArrowRight size={15} /></Button>
+        </section>}
+      {!!summary.active_trials?.length && <ActiveTests entries={summary.active_trials} onReview={props.onReviewTest} onRefresh={props.onConnected} />}
+
       {(status.offerConnection || connecting) && <section className="panel home-first-device">
         <div className="home-connect-intro">
           <RadioTower size={24} aria-hidden="true" />
@@ -95,11 +108,11 @@ export function Dashboard(props: DashboardProps) {
       {!status.noHistory &&
         <section className="home-today" aria-labelledby="home-today-title">
           <h2 ref={todayHeading} tabIndex={-1} id="home-today-title">Today’s activity</h2>
-          <dl>
-            <div><dt>DNS requests</dt><dd>{formatNumber(summary.total_queries_today)}</dd></div>
-            <div><dt>Blocked</dt><dd>{formatNumber(summary.blocked_queries_today)} <small>{summary.block_percentage.toFixed(1)}%</small></dd></div>
-            <div><dt>Active devices</dt><dd>{formatNumber(summary.active_devices_today)}</dd></div>
-          </dl>
+          <div className="today-metrics">
+            <button onClick={() => props.onToday("dns")}><span>DNS requests <ChevronRight size={13} /></span><strong>{formatNumber(summary.total_queries_today)}</strong></button>
+            <button onClick={() => props.onToday("blocked")}><span>Blocked <ChevronRight size={13} /></span><strong>{formatNumber(summary.blocked_queries_today)} <small>{summary.block_percentage.toFixed(1)}%</small></strong></button>
+            <button onClick={() => props.onToday("devices")}><span>Active devices <ChevronRight size={13} /></span><strong>{formatNumber(summary.active_devices_today)}</strong></button>
+          </div>
         </section>}
       <div className={status.noHistory ? "home-before-traffic" : "home-workspace"}>
         {!status.noHistory && <DashboardTraffic summary={summary} onViewHour={props.onViewHour} />}
@@ -230,4 +243,60 @@ function RankPanel({ title, items, empty, showFavicons = false, tone = "default"
       )}
     </section>
   );
+}
+
+function ActiveTests({ entries, onReview, onRefresh }: {
+  entries: TroubleshootingTrial[];
+  onReview: (deviceID: number) => void;
+  onRefresh: () => void;
+}) {
+  const [now, setNow] = useState(Date.now);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [ended, setEnded] = useState<string[]>([]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const tests = new Map<string, TroubleshootingTrial[]>();
+  for (const entry of entries) {
+    if (Date.parse(entry.expires_at) > now && !ended.includes(entry.token)) {
+      tests.set(entry.token, [...(tests.get(entry.token) ?? []), entry]);
+    }
+  }
+  if (!tests.size) return null;
+
+  async function undo(entry: TroubleshootingTrial) {
+    setBusy(true);
+    setError("");
+    try {
+      const { device_id, client_ip, protection_id, token } = entry;
+      await api.changeTroubleshooting({ action: "undo", device_id, client_ip, protection_id, token, domains: [] });
+      setEnded(current => [...current, token]);
+      onRefresh();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Couldn’t undo this test.");
+      onRefresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="panel home-tests" aria-label="Active temporary exceptions">
+    <h2>Temporary exceptions</h2>
+    {[...tests].map(([token, items]) => {
+      const first = items[0];
+      const seconds = Math.ceil((Date.parse(first.expires_at) - now) / 1000);
+      return <div key={token}>
+        <div>
+          <strong>{first.protection_name} · {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")} remaining</strong>
+          <p>{items.map(item => item.domain).join(", ")}</p>
+        </div>
+        <Button variant="outline" onClick={() => onReview(first.device_id)}>Review test</Button>
+        <Button variant="outline" disabled={busy} onClick={() => void undo(first)}>Undo test</Button>
+      </div>;
+    })}
+    {error && <p role="alert">{error}</p>}
+  </section>;
 }

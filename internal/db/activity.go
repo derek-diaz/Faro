@@ -32,6 +32,9 @@ type activityStorageState struct {
 func (store *Store) ActivityStorageStatus() ActivityStorageStatus {
 	store.activityMu.RLock()
 	defer store.activityMu.RUnlock()
+	if store.monitor.Paused != "" {
+		return ActivityStorageStatus{Status: ActivityStoragePaused, Reason: store.monitor.Paused, LastFailureAt: store.monitor.LastPause}
+	}
 	status := store.activity.ActivityStorageStatus
 	if status.Status == "" {
 		status.Status = ActivityStorageHealthy
@@ -45,6 +48,9 @@ func (store *Store) ActivityStorageStatus() ActivityStorageStatus {
 func (store *Store) ActivityStorageWriteAllowed() bool {
 	store.activityMu.RLock()
 	defer store.activityMu.RUnlock()
+	if store.monitor.Paused != "" {
+		return false
+	}
 	return store.activity.Status == "" || store.activity.Status == ActivityStorageHealthy || time.Now().After(store.activity.retryAt)
 }
 

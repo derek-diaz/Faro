@@ -4,10 +4,11 @@ import { Input } from "../components/ui/input";
 import { AlertTriangle, Ban, CheckCircle2, ChevronLeft, ChevronRight, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
 import { tableFeatures, useTable } from "@tanstack/react-table";
 import type { ColumnDef } from "@tanstack/react-table";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type ActivityPage, type ActivityRows, type ActivitySummary, type FaroEvent } from "../api/client";
 import { ActivityTimePicker, activityTimeRangeLabel, type ActivityTimeRange } from "../components/ActivityTimePicker";
 import { ActivityTableLoading, ActivityTimelineLoading } from "../components/ActivityLoading";
+import { RuleReviewDialog } from "../components/RuleReviewDialog";
 import { DomainFavicon } from "../components/DomainFavicon";
 import { EmptyState } from "../components/EmptyState";
 import { ResolutionSource } from "../components/ResolutionSource";
@@ -21,6 +22,7 @@ const ActivityTimeline = lazy(async () => {
 type QueryLogProps = {
   readonly onDomainSelect: (domain: string) => void;
   readonly onDeviceSelect: (clientIP: string) => void;
+  readonly onNavigate: (path: string) => void;
   readonly onRulesChanged?: () => Promise<void>;
   readonly onViewActivity?: () => void;
   readonly eventID?: number;
@@ -42,18 +44,18 @@ const emptyActivity: ActivityPage = {
 
 const queryLogFeatures = tableFeatures({});
 
-export function QueryLog({ eventID, query = "", onDomainSelect, onDeviceSelect, onRulesChanged, onViewActivity }: QueryLogProps) {
-  if (eventID !== undefined) return <SelectedEvent key={eventID} eventID={eventID} onDomainSelect={onDomainSelect} onDeviceSelect={onDeviceSelect} onViewActivity={onViewActivity} />;
+export function QueryLog({ eventID, query = "", onDomainSelect, onDeviceSelect, onRulesChanged, onNavigate, onViewActivity }: QueryLogProps) {
+  if (eventID !== undefined) return <SelectedEvent onNavigate={onNavigate} key={eventID} eventID={eventID} onDomainSelect={onDomainSelect} onDeviceSelect={onDeviceSelect} onViewActivity={onViewActivity} />;
   const params = new URLSearchParams(query);
   const from = params.get("from");
   const to = params.get("to");
   const span = from && to ? Date.parse(to) - Date.parse(from) : 0;
   const range: ActivityTimeRange = params.get("range") === "custom" && from && to && span > 0 && span <= 90 * 86400000
     ? { preset: "custom", from, to }
-    : { preset: "24h" };
+    : { preset: params.get("range") === "today" ? "today" : "24h" };
   const scope = params.get("scope");
   const filter = scope === "dns" || scope === "cache" || scope === "blocked" || scope === "system" || scope === "upstream" ? scope : "all";
-  return <ActivityExplorer key={`${filter}|${range.from ?? ""}|${range.to ?? ""}`} initialFilter={filter} initialRange={range} onDomainSelect={onDomainSelect} onDeviceSelect={onDeviceSelect} onRulesChanged={onRulesChanged} />;
+  return <ActivityExplorer key={`${range.preset}|${filter}|${range.from ?? ""}|${range.to ?? ""}`} initialFilter={filter} initialRange={range} onDomainSelect={onDomainSelect} onDeviceSelect={onDeviceSelect} onRulesChanged={onRulesChanged} onNavigate={onNavigate} />;
 }
 
 function pollActivity(range: ActivityTimeRange, interval: number, load: () => Promise<void>) {
@@ -66,14 +68,17 @@ function pollActivity(range: ActivityTimeRange, interval: number, load: () => Pr
   return timer;
 }
 
-function ActivityExplorer({ onDomainSelect, onDeviceSelect, onRulesChanged, initialFilter, initialRange }: QueryLogProps & {
+function ActivityExplorer({ onDomainSelect, onDeviceSelect, onRulesChanged, onNavigate, initialFilter, initialRange }: QueryLogProps & {
   initialFilter: EventFilter;
   initialRange: ActivityTimeRange;
 }) {
-  const [searchInput, setSearchInput] = useState("");
-  const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<EventFilter>(initialFilter);
-  const [page, setPage] = useState(1);
+  const [saved] = useState(() => window.history.state?.activity as {
+    search: string; filter: EventFilter; page: number; timeRange: ActivityTimeRange; row?: string; expanded: boolean;
+  } | undefined);
+  const [searchInput, setSearchInput] = useState(saved?.search ?? "");
+  const [search, setSearch] = useState(saved?.search ?? "");
+  const [filter, setFilter] = useState<EventFilter>(saved?.filter ?? initialFilter);
+  const [page, setPage] = useState(saved?.page ?? 1);
   const [activity, setActivity] = useState<ActivityPage>(emptyActivity);
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
@@ -81,11 +86,30 @@ function ActivityExplorer({ onDomainSelect, onDeviceSelect, onRulesChanged, init
   const [summaryError, setSummaryError] = useState("");
   const [hasMore, setHasMore] = useState(false);
   const [loadError, setLoadError] = useState("");
-  const [timeRange, setTimeRange] = useState<ActivityTimeRange>(initialRange);
+  const [timeRange, setTimeRange] = useState<ActivityTimeRange>(saved?.timeRange ?? initialRange);
   const [refreshVersion, setRefreshVersion] = useState(0);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [review, setReview] = useState<{ event: FaroEvent; action: "allow" | "block" }>();
+  const [expanded, setExpanded] = useState(saved?.expanded ?? false);
+  const restoreRow = useRef(saved?.row);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
   const [ruleNotice, setRuleNotice] = useState("");
-  const [ruleError, setRuleError] = useState("");
+
+  // Keep the submitted search in this history entry without adding it to the page URL.
+  useLayoutEffect(() => {
+    window.history.replaceState({ ...window.history.state, activity: { search, filter, page, timeRange, expanded, row: restoreRow.current } }, "");
+  }, [search, filter, page, timeRange, expanded]);
+
+  useEffect(() => {
+    if (!hasLoaded || !restoreRow.current) return;
+    const button = document.getElementById("activity-device-" + restoreRow.current);
+    restoreRow.current = undefined;
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: "center" });
+  }, [hasLoaded]);
+
+  useEffect(() => {
+    if (ruleNotice) noticeRef.current?.scrollIntoView({ block: "nearest" });
+  }, [ruleNotice]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -150,23 +174,6 @@ function ActivityExplorer({ onDomainSelect, onDeviceSelect, onRulesChanged, init
   const initialLoading = loading && !hasLoaded && !loadError;
   const loadingRows = loading && !loadError && visibleEvents.length === 0;
 
-  const addRule = useCallback(async (domain: string, action: "allow" | "block") => {
-    setBusy(`${action}:${domain}`);
-    setRuleError("");
-    setRuleNotice("");
-    try {
-      if (action === "allow") await api.addAllow(domain);
-      else await api.addBlock(domain);
-      setRuleNotice(`${domain} added to the ${action} list.`);
-      setRefreshVersion((current) => current + 1);
-      void onRulesChanged?.().catch(() => undefined);
-    } catch (error) {
-      setRuleError(error instanceof Error ? error.message : "Couldn’t update this rule. Try again.");
-    } finally {
-      setBusy(null);
-    }
-  }, [onRulesChanged]);
-
   function clearSearch() {
     setSearchInput("");
     setSearch("");
@@ -214,7 +221,11 @@ function ActivityExplorer({ onDomainSelect, onDeviceSelect, onRulesChanged, init
       id: "device",
       header: "Device",
       cell: ({ row }) => row.original.client_ip
-        ? <button className="device-link" type="button" onClick={() => onDeviceSelect(row.original.client_ip!)} title={row.original.client_ip}>{row.original.device_name || row.original.client_ip}</button>
+        ? <button className="device-link" type="button" id={"activity-device-" + row.original.id} onClick={() => {
+            const state = window.history.state;
+            window.history.replaceState({ ...state, activity: { ...state?.activity, row: row.original.id } }, "");
+            onDeviceSelect(row.original.device_id ? "id:" + row.original.device_id : row.original.client_ip!);
+          }} title={row.original.client_ip}>{row.original.device_name || row.original.client_ip}</button>
         : <span className="empty-cell">—</span>
     },
     {
@@ -234,16 +245,16 @@ function ActivityExplorer({ onDomainSelect, onDeviceSelect, onRulesChanged, init
       cell: ({ row }) => {
         const event = row.original;
         const domain = event.domain ?? "";
-        const isBlocked = event.type === "dns.blocked";
+
         return domain ? (
           <div className="table-icon-actions">
-            <Button variant="ghost" size="icon-sm" type="button" title={`Block ${domain}`} aria-label={`Block ${domain}`} disabled={busy !== null || isBlocked} onClick={() => void addRule(domain, "block")}><Ban size={16} /><span className="mobile-row-label">Block</span></Button>
-            <Button variant="ghost" size="icon-sm" type="button" title={`Allow ${domain}`} aria-label={`Allow ${domain}`} disabled={busy !== null} onClick={() => void addRule(domain, "allow")}><ShieldCheck size={16} /><span className="mobile-row-label">Allow</span></Button>
+            <Button variant="ghost" size="icon-sm" type="button" title={`Block ${domain}`} aria-label={`Block ${domain}`} onClick={() => { setRuleNotice(""); setReview({ event, action: "block" }); }}><Ban size={16} /><span className="mobile-row-label">Block</span></Button>
+            <Button variant="ghost" size="icon-sm" type="button" title={`Allow ${domain}`} aria-label={`Allow ${domain}`} onClick={() => { setRuleNotice(""); setReview({ event, action: "allow" }); }}><ShieldCheck size={16} /><span className="mobile-row-label">Allow</span></Button>
           </div>
         ) : null;
       }
     }
-  ], [addRule, busy, onDeviceSelect, onDomainSelect]);
+  ], [onDeviceSelect, onDomainSelect]);
 
   const eventTable = useTable({
     features: queryLogFeatures,
@@ -255,19 +266,20 @@ function ActivityExplorer({ onDomainSelect, onDeviceSelect, onRulesChanged, init
   const rangeLabel = activityTimeRangeLabel(timeRange);
 
   return (
-    <div className="activity-explorer" data-loading={initialLoading ? "initial" : loading ? "refreshing" : undefined}>
+    <div className="activity-explorer" data-compact={Boolean(search || filter !== "all") && !expanded || undefined} data-loading={initialLoading ? "initial" : loading ? "refreshing" : undefined}>
       <section className="activity-controls">
         <form
           className="activity-search"
           onSubmit={(event) => {
             event.preventDefault();
             setSearch(searchInput.trim());
+            setExpanded(false);
             setPage(1);
             setRefreshVersion((current) => current + 1);
           }}
         >
           <Search size={17} />
-          <Input variant="embedded" aria-label="Search activity" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} placeholder="Search domains, devices, or events" />
+          <Input variant="embedded" aria-label="Search activity" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} placeholder="Domain, device or event" />
           {(searchInput || search) && <Button variant="ghost" size="icon-sm" type="button" onClick={clearSearch} aria-label="Clear search"><X size={16} /></Button>}
           <Button type="submit">Search</Button>
         </form>
@@ -277,6 +289,7 @@ function ActivityExplorer({ onDomainSelect, onDeviceSelect, onRulesChanged, init
         <div className="activity-timeline-header">
           <div className="flex items-center gap-2">
             <h2>Activity over time</h2>
+            {(search || filter !== "all") && <Button variant="outline" className="mobile-chart-toggle" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? "Hide chart" : "Show chart"}</Button>}
             <Button variant="outline" size="icon" type="button" aria-label="Refresh activity" title="Refresh activity" disabled={loading || summaryLoading} onClick={() => setRefreshVersion((current) => current + 1)}><RefreshCw size={16} /></Button>
           </div>
           <ActivityTimePicker value={timeRange} onChange={(nextRange) => { setTimeRange(nextRange); setPage(1); }} />
@@ -304,18 +317,30 @@ function ActivityExplorer({ onDomainSelect, onDeviceSelect, onRulesChanged, init
             <FilterButton active={filter === "blocked"} label="Blocked" count={counts.blocked} loading={!totalsReady} onClick={() => selectFilter("blocked")} />
             <FilterButton active={filter === "system"} label="System" count={counts.system} loading={!totalsReady} onClick={() => selectFilter("system")} />
           </fieldset>
-          <span className="results-count" role={loading ? "status" : undefined}>{loading ? (initialLoading ? "Preparing activity…" : "Updating activity…") : `Showing ${firstResult}–${lastResult}${resultTotal}`}</span>
+          <span className="results-count" role={loading ? "status" : undefined}>{loading ? (initialLoading ? "Preparing activity…" : "Updating activity…") : totalsReady && activity.total === 0 && !lastResult ? "0 results" : `Showing ${firstResult}–${lastResult}${resultTotal}`}</span>
         </div>
 
-        {ruleNotice && <p className="activity-rule-notice" role="status">{ruleNotice}</p>}
-        {ruleError && <p className="activity-rule-notice" role="alert">{ruleError}</p>}
+        {ruleNotice && <p ref={noticeRef} className="activity-rule-notice" role="status">{ruleNotice}</p>}
+        {review && <RuleReviewDialog domain={review.event.domain!} action={review.action}
+          deviceID={review.event.device_id} deviceName={review.event.device_name || review.event.client_ip || undefined}
+          onClose={() => setReview(undefined)} onNavigate={onNavigate} onSaved={message => {
+            setReview(undefined);
+            setRuleNotice(message);
+            void onRulesChanged?.().catch(() => undefined);
+          }} />}
         {(loadError || summaryError) && <div className="activity-refresh-error" role="alert">
           <AlertTriangle size={18} aria-hidden="true" />
           <div><strong>{loadError ? "Couldn’t refresh activity" : "Activity totals unavailable"}</strong><p>{loadError ? (visibleEvents.length ? "The last loaded events are still shown. Try again in a moment." : "Try again in a moment to load events.") : "The event list is available, but totals and the timeline couldn’t be updated."}</p><details><summary>Technical details</summary><p>{[loadError, summaryError].filter(Boolean).join(" · ")}</p></details></div>
           <Button variant="outline" size="sm" disabled={loading || summaryLoading} onClick={() => setRefreshVersion((value) => value + 1)}><RefreshCw size={14} />Retry</Button>
         </div>}
         {!loadError && loadingRows && <ActivityTableLoading />}
-        {!loadError && !loading && visibleEvents.length === 0 && <EmptyState title="No matching activity" body="Try another filter or point a device at Faro to begin collecting DNS activity." />}
+        {!loadError && !loading && visibleEvents.length === 0 && (
+          <EmptyState
+            title="No matching activity"
+            body={search ? "Try another search, filter or time range." : "Try another filter or point a device at Faro to begin collecting DNS activity."}
+            action={search && <Button variant="outline" onClick={clearSearch}>Show results without search</Button>}
+          />
+        )}
         {!loadingRows && visibleEvents.length > 0 && (
           <div className="activity-table-wrap">
             <Table role="table" aria-label="Activity events" className="monitor-table event-table">

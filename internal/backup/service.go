@@ -147,6 +147,16 @@ func (service *Service) Create(ctx context.Context, passphrase string) (string, 
 	service.mu.Lock()
 	defer service.mu.Unlock()
 
+	bytes, err := service.store.DatabaseSize(ctx)
+	if err != nil {
+		return "", Manifest{}, noopCleanup, err
+	}
+	if bytes > maxDatabaseBytes {
+		return "", Manifest{}, noopCleanup, errors.New("database exceeds the 4 GiB portable backup limit; use an offline SQLite backup")
+	}
+	if err := db.RequireSpace(os.TempDir(), 3*bytes); err != nil {
+		return "", Manifest{}, noopCleanup, err
+	}
 	tempDir, err := os.MkdirTemp("", "faro-backup-")
 	if err != nil {
 		return "", Manifest{}, noopCleanup, err
@@ -227,6 +237,13 @@ func (backupService *Service) BeginRestore(ctx context.Context, encrypted io.Rea
 			_ = os.RemoveAll(tempDir)
 		}
 	}()
+	live, err := backupService.store.DatabaseSize(ctx)
+	if err != nil {
+		return Manifest{}, nil, err
+	}
+	if err := db.RequireSpace(tempDir, live); err != nil {
+		return Manifest{}, nil, err
+	}
 	archivePath := filepath.Join(tempDir, "payload.zip")
 	if err := decryptToFile(encrypted, archivePath, passphrase); err != nil {
 		return Manifest{}, nil, ErrInvalidBackup
@@ -242,9 +259,15 @@ func (backupService *Service) BeginRestore(ctx context.Context, encrypted io.Rea
 	if err := prepareRestoreDatabase(databasePath); err != nil {
 		return Manifest{}, nil, fmt.Errorf("validate backup database: %w", ErrInvalidBackup)
 	}
+	if err := db.RequireSpace(tempDir, live); err != nil {
+		return Manifest{}, nil, err
+	}
 	previousPath := filepath.Join(tempDir, "previous.db")
 	if err := snapshotDatabase(ctx, backupService.store.DB, previousPath); err != nil {
 		return Manifest{}, nil, fmt.Errorf("snapshot database before restore: %w", err)
+	}
+	if err := db.RequireSpace(backupService.store.Directory(), live+db.FileSize(databasePath)); err != nil {
+		return Manifest{}, nil, err
 	}
 	if err := restoreDatabase(ctx, backupService.store.DB, databasePath); err != nil {
 		return Manifest{}, nil, fmt.Errorf("restore database: %w", err)
@@ -483,6 +506,9 @@ func readManifestEntry(file *zip.File, manifest *Manifest) error {
 func extractDatabaseEntry(file *zip.File, databasePath string) error {
 	if file.UncompressedSize64 > maxDatabaseBytes {
 		return ErrInvalidBackup
+	}
+	if err := db.RequireSpace(filepath.Dir(databasePath), int64(file.UncompressedSize64)); err != nil {
+		return err
 	}
 	input, err := file.Open()
 	if err != nil {

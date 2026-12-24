@@ -95,7 +95,11 @@
   .activity-event-detail dt { font-size: 12px; margin-bottom: 4px; }
   .activity-event-detail dd { color: var(--ink); }
 
+  .activity-results-panel { container: records / inline-size; }
   @media (max-width: 760px) {
+    .local-records-table { container: records / inline-size; }
+  }
+  @container records (width < 1040px) {
     .local-records-table table, .activity-explorer .event-table { display: block; min-width: 0; }
     :is(.local-records-table, .activity-explorer .event-table) thead {
       position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
@@ -138,7 +142,10 @@
 }
 
 @layer utilities {
-  @media (max-width: 760px) {
+  @media (width > 760px) {
+    .activity-explorer .mobile-chart-toggle { display: none; }
+  }
+  @container records (width < 1040px) {
     :is(.local-record-actions, .event-table .table-icon-actions) .faro-button { width: auto; display: inline-flex; gap: 6px; padding-inline: 8px; }
   }
   @media (pointer: coarse) {

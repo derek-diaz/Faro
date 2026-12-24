@@ -4,6 +4,8 @@
 
 Use an encrypted Faro backup for routine backups and moving to another machine. It contains configuration, administrator account data, protection, local records, blocklists, and retained history.
 
+**Large installations** — The portable format accepts database images up to 4 GiB, including reusable pages. Use a [complete folder copy](#make-a-complete-folder-copy) on separate storage for larger databases. Include any separate migration archive and protect local secrets.
+
 ## Download a backup
 
 1. Open **Settings → Health & data**.

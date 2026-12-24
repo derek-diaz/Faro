@@ -273,6 +273,7 @@ export type NetworkSummary = {
 };
 
 export type FaroEvent = {
+  device_id?: number;
   device_name?: string;
   id: string;
   timestamp: string;
@@ -370,6 +371,9 @@ export type TrafficHour = {
 };
 
 export type DashboardSummary = {
+  storage_level?: string;
+  activity_storage?: MaintenanceStorage["activity_storage"];
+  active_trials?: TroubleshootingTrial[];
   active_devices_today: number;
   observed_devices: number;
   total_queries_today: number;
@@ -468,7 +472,28 @@ export type UpstreamCatalogResponse = {
   encrypted_endpoints: EncryptedUpstreamEndpoint[];
 };
 
+export type StoragePolicy = {
+  queries: number; events: number; backup_count: number; backup_days: number;
+  backup_mib: number; database_mib: number; warning: number; critical: number;
+  emergency: number; reserve_mib: number;
+};
+export type Archive = { name: string; created: string; bytes: number; protected?: string; eligible: boolean };
+export type MaintenanceAction = "policy" | "cleanup" | "indexes" | "compact" | "delete" | "prune";
 export type MaintenanceStorage = {
+  policy: StoragePolicy;
+  monitor: { level: string; last_run?: string; next_run?: string; error?: string; last_pause?: string;
+    stalled: boolean; pending: number; daily_bytes: number | null; days_left: number | null };
+  space: { total: number; free: number };
+  incomplete: boolean;
+  backups: Archive[] | null;
+  backup_bytes: number;
+  destination_error?: string;
+  file_bytes: number;
+  wal_bytes: number;
+  log_bytes: number;
+  cache_bytes: number;
+  total_bytes: number;
+  redundant_indexes: number;
   database_bytes: number;
   database_used_bytes: number;
   database_reclaimable_bytes: number;
@@ -524,6 +549,8 @@ export type CoreDNSDiagnostics = {
 };
 
 export type PruneResult = {
+  reusable: number;
+  backups_removed: number;
   queries_deleted: number;
   events_deleted: number;
   before_bytes: number;
@@ -712,7 +739,27 @@ export type TroubleshootingReport = {
   trials: TroubleshootingTrial[]; truncated: boolean; temporary_tests_available: boolean;
 };
 
+export type RuleReview = {
+  affected_devices?: string[];
+  targets: { id: number; name: string; is_default: boolean }[];
+  protection_id: number;
+  client_ip: string;
+  assigned: boolean;
+  temporary_tests_available: boolean;
+  read_only: boolean;
+  temporary?: boolean;
+  device_warning?: string;
+  decision?: DNSDecision;
+};
+
 export const api = {
+  reviewRule: (domain: string, deviceID: number, home: boolean, profile: number, signal: AbortSignal) => {
+    const params = new URLSearchParams({ domain, device_id: String(deviceID), home: String(home) });
+    if (profile) params.set("protection_id", String(profile));
+    return request<RuleReview>("/api/rule-review?" + params, { signal });
+  },
+  saveRule: (input: { domain: string; action: "allow" | "block"; device_id: number; protection_id: number; replace_id: number }) =>
+    request<DNSDecision>("/api/rule-review", { method: "POST", body: JSON.stringify(input) }),
   troubleshooting: (clientIP: string, since: string) => request<TroubleshootingReport>(`/api/troubleshooting?client_ip=${encodeURIComponent(clientIP)}&since=${encodeURIComponent(since)}`),
   changeTroubleshooting: (input: { action: "test" | "keep" | "undo"; client_ip: string; device_id: number; protection_id: number; domains: string[]; token?: string }) => request<{ token?: string; expires_at?: string; ok?: boolean }>("/api/troubleshooting", { method: "POST", body: JSON.stringify(input) }),
 	version: () => request<AppVersion>("/api/version"),
@@ -788,9 +835,6 @@ export const api = {
   pauseDeviceDNS: (clientIP: string, until: string) =>
     request<{ ok: boolean; paused_until?: string | null }>(`/api/devices/${encodeURIComponent(clientIP)}/pause`, { method: "PUT", body: JSON.stringify({ until }) }),
   allowlist: () => request<DomainEntry[]>("/api/allowlist"),
-  addAllow: (domain: string) => request<{ id: number }>("/api/allowlist", { method: "POST", body: JSON.stringify({ domain }) }),
-  addBlock: (domain: string) =>
-    request<{ id: number }>("/api/blocklist-domains", { method: "POST", body: JSON.stringify({ domain }) }),
   settings: () => request<Setting[]>("/api/settings"),
   updateSettings: (settings: Record<string, string>) =>
     request<{ ok: boolean }>("/api/settings", { method: "PUT", body: JSON.stringify(settings) }),
@@ -803,8 +847,10 @@ export const api = {
   disconnectUnifi: () => request<{ ok: boolean }>("/api/integrations/unifi", { method: "DELETE" }),
   maintenance: () => request<MaintenanceStatus>("/api/maintenance"),
   corednsDiagnostics: () => request<CoreDNSDiagnostics>("/api/diagnostics/coredns"),
-  prune: (retentionDays: number, compact: boolean) =>
-    request<PruneResult>("/api/maintenance", { method: "POST", body: JSON.stringify({ retention_days: retentionDays, compact }) }),
+  previewStorage: (policy: StoragePolicy) =>
+    request<{ counts: Record<string, number>; eligible: number; archive_unavailable: boolean }>("/api/maintenance", { method: "POST", body: JSON.stringify({ action: "preview", policy }) }),
+  maintain: (action: MaintenanceAction, policy: StoragePolicy, backup?: string) =>
+    request<PruneResult>("/api/maintenance", { method: "POST", body: JSON.stringify({ action, policy, backup, retention_days: policy.queries, confirm: true }) }),
   exportBackup: async (passphrase: string) => {
     const response = await backupRequest("/api/backups", {
       method: "POST",

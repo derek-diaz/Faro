@@ -50,7 +50,8 @@ The API is internal to the container. The web server forwards API requests; you 
 | `FARO_DOCKER_LOG_MAX_SIZE` | `10m` | Maximum size of one Docker output log. |
 | `FARO_DOCKER_LOG_BACKUPS` | `3` | Docker output log files to retain. |
 | `FARO_DEVICE_CATALOG_PATH` | `/config/device-catalog.json` | Optional custom [device recognition catalog](device-catalog.md). |
-| `FARO_MIGRATION_BACKUP_DIR` | `/config/migrations` | Automatic database migration backups. |
+| `FARO_MIGRATION_BACKUP_DIR` | `/config/migrations` | Automatic database migration backups. [Custom destinations require a marker](storage.md#optional-separate-backup-volume). |
+| `FARO_REQUIRE_BACKUP_MOUNT` | unset | Set to `1` in the container to require the mount marker even at the default path. |
 | `FARO_UPGRADE_STATE_PATH` | `/config/faro-upgrade.json` | Database upgrade status file. |
 
 After editing `.env`, run `docker compose up -d`. Docker log-driver changes require container recreation; use `docker compose up -d --force-recreate faro` if changing those limits on an existing container.

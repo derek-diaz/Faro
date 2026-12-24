@@ -10,10 +10,19 @@ import (
 	"strings"
 	"sync"
 
-	_ "github.com/mattn/go-sqlite3"
+	"github.com/mattn/go-sqlite3"
 )
 
 const sqlitePoolSize = 4
+
+// These settings belong to each writable connection, including replacements
+// opened later by database/sql. The size limit applies only after a safe reset.
+func init() {
+	sql.Register("faro-writer", &sqlite3.SQLiteDriver{ConnectHook: func(conn *sqlite3.SQLiteConn) error {
+		_, err := conn.Exec("PRAGMA wal_autocheckpoint=1000; PRAGMA journal_size_limit=16777216", nil)
+		return err
+	}})
+}
 
 type Store struct {
 	DB               *sql.DB
@@ -22,6 +31,9 @@ type Store struct {
 	migrationHook    func(int, string) error
 	activityMu       sync.RWMutex
 	activity         activityStorageState
+	monitor          Monitor
+	Maintenance      sync.Mutex
+	backupMu         sync.Mutex
 }
 
 func Open(path string) (*Store, error) {
@@ -30,7 +42,7 @@ func Open(path string) (*Store, error) {
 	}
 	// Transactions on the writable store reserve the writer before reading, so
 	// concurrent history ingestion cannot invalidate a settings/identity snapshot.
-	database, err := sql.Open("sqlite3", path+"?_journal_mode=WAL&_foreign_keys=on&_busy_timeout=5000&_cache_size=-20000&_txlock=immediate")
+	database, err := sql.Open("faro-writer", path+"?_journal_mode=WAL&_foreign_keys=on&_busy_timeout=5000&_cache_size=-20000&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}
@@ -291,10 +303,7 @@ func (store *Store) ensureSchema(ctx context.Context) error {
 			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_dns_queries_timestamp ON dns_queries(timestamp);`,
-		`CREATE INDEX IF NOT EXISTS idx_dns_queries_domain ON dns_queries(domain);`,
-		`CREATE INDEX IF NOT EXISTS idx_dns_queries_client_ip ON dns_queries(client_ip);`,
 		`CREATE INDEX IF NOT EXISTS idx_dns_queries_client_timestamp ON dns_queries(client_ip, timestamp);`,
-		`CREATE INDEX IF NOT EXISTS idx_dns_queries_action ON dns_queries(action);`,
 		`CREATE INDEX IF NOT EXISTS idx_dns_queries_source_timestamp ON dns_queries(source, timestamp);`,
 		`CREATE INDEX IF NOT EXISTS idx_dns_queries_action_timestamp ON dns_queries(action, timestamp);`,
 		`CREATE TABLE IF NOT EXISTS settings (
@@ -721,7 +730,7 @@ func (store *Store) seed(ctx context.Context) error {
 		"upstream_transport":       "standard",
 		"local_domain_suffix":      "home",
 		"faro_lan_ip":              "",
-		"retention_days":           "30",
+		"retention_days":           "7",
 		"favicon_fetching_enabled": "false",
 		"dns_cache_enabled":        "true",
 		"dns_cache_ttl":            "300",

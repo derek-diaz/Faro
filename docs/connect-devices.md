@@ -12,6 +12,8 @@ Use this guide after Faro answers a direct lookup. Examples use `192.168.1.10` f
 4. Save and reconnect the device.
 5. Browse a few sites and check **Activity** in Faro. During initial setup, use **Check for DNS activity** on the **Connect & check** step instead.
 
+To verify a specific device, enter its Wi-Fi IP in **Device Wi-Fi IP (optional)** before checking. You can also pick a recently seen address after the first check. Faro distinguishes traffic from that IP from requests by other devices. Leave the field empty to check for any client, then compare the address shown with the device you are testing.
+
 You should see requests from the device. The setup check looks for recent requests after configuration was applied and excludes Faro's own address and loopback requests. A request confirms that lookup reached Faro; it does not confirm every device is connected or that the website loaded. To undo the test, return DNS to automatic and reconnect.
 
 ## Connect the whole network

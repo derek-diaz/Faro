@@ -76,7 +76,21 @@ func databaseRow(columns []string, values []any) map[string]any {
 			row[column] = value
 		}
 	}
+	if d, ok := row["decision"].(map[string]any); ok {
+		fillDecision(d, row["decision_reason"], row["upstream"], row["rcode"])
+	}
 	return row
+}
+
+func fillDecision(d map[string]any, reason, upstream, rcode any) map[string]any {
+	if d["captured_at"] != nil {
+		for key, value := range map[string]any{"reason": reason, "upstream": upstream, "response_code": rcode} {
+			if (d[key] == nil || d[key] == "") && value != nil && value != "" {
+				d[key] = value
+			}
+		}
+	}
+	return d
 }
 
 func grouped(ctx context.Context, database *sql.DB, query string, args ...any) []map[string]any {

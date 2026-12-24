@@ -135,7 +135,7 @@ export function Layout({ page, overviewStatus, setPage, themeMode, onThemeModeCh
           : currentPage.description} actions={<>
             <Button variant="outline" className="gap-2 bg-card" onClick={onOpenSearch}>
               <Search size={17} />
-              <span>Search</span>
+              <span className="max-[350px]:sr-only">Search Faro</span>
               <kbd className="rounded bg-muted px-1 text-[10px] text-muted-foreground pointer-coarse:hidden">Ctrl K</kbd>
             </Button>
             {page !== "dashboard" && <div className={`system-status ${apiState}`} title={apiStatusTitle}>

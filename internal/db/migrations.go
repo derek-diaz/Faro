@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -125,8 +126,8 @@ var migrationDefinitions = []migrationDefinition{
 				return err
 			}
 		}
-		_, err := store.DB.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_dns_queries_device_timestamp ON dns_queries(device_id, timestamp)`)
-		return err
+		// Version 9 creates the equivalent index including id.
+		return nil
 	}},
 	{version: 7, name: "stable-device-identities", apply: func(ctx context.Context, store *Store) error {
 		return store.migrateDeviceIdentities(ctx)
@@ -452,6 +453,18 @@ func (store *Store) migrate(ctx context.Context) error {
 	if err := store.setUpgradeState(ctx, state); err != nil {
 		return store.rollbackMigration(state, migrationDefinitions[len(migrationDefinitions)-1], backupPath, fmt.Errorf("persist upgrade completion state: %w", err))
 	}
+	if backupPath != "" {
+		p, e := store.StoragePolicy(ctx)
+		if errors.Is(e, sql.ErrNoRows) {
+			p = DefaultStoragePolicy()
+			e = nil
+		}
+		if e == nil {
+			if _, err := store.CleanupBackups(ctx, p, ""); err != nil {
+				log.Printf("migration backup maintenance deferred: %v", err)
+			}
+		}
+	}
 	return nil
 }
 
@@ -574,12 +587,24 @@ func (store *Store) createMigrationBackup(ctx context.Context, fromVersion int) 
 	if store.Path == ":memory:" {
 		return "", nil
 	}
-	backupDir := os.Getenv("FARO_MIGRATION_BACKUP_DIR")
-	if backupDir == "" {
-		backupDir = filepath.Join(filepath.Dir(store.Path), migrationBackupDir)
-	}
-	if err := os.MkdirAll(backupDir, 0o750); err != nil {
+	backupDir, err := store.BackupDirectory()
+	if err != nil {
 		return "", err
+	}
+	bytes, err := store.DatabaseSize(ctx)
+	if err != nil {
+		return "", err
+	}
+	snapshotSpace := bytes
+	if backupDir == filepath.Join(store.Directory(), migrationBackupDir) {
+		snapshotSpace += bytes
+	}
+	if err := RequireSpace(backupDir, snapshotSpace); err != nil {
+		return "", fmt.Errorf("migration snapshot: %w", err)
+	}
+	// Leave room for an offline restore even when the archive is remote.
+	if err := RequireSpace(store.Directory(), bytes); err != nil {
+		return "", fmt.Errorf("migration working space: %w", err)
 	}
 	backupPath := filepath.Join(backupDir, fmt.Sprintf(
 		"faro-pre-migration-%s-from-%d-to-%d.db",
@@ -587,6 +612,13 @@ func (store *Store) createMigrationBackup(ctx context.Context, fromVersion int) 
 		fromVersion,
 		CurrentSchemaVersion,
 	))
+	file, err := os.OpenFile(backupPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return "", err
+	}
+	if err := file.Close(); err != nil {
+		return "", err
+	}
 	if err := snapshotDatabase(ctx, store.DB, backupPath); err != nil {
 		_ = os.Remove(backupPath)
 		return "", err
@@ -674,6 +706,9 @@ func (store *Store) rollbackMigration(state UpgradeState, migration migrationDef
 		restored = rollbackError == nil
 	}
 	state.Status = "failed"
+	if rollbackError != nil {
+		state.Status = "in_progress"
+	}
 	state.CurrentMigration = migration.version
 	state.CurrentMigrationName = migration.name
 	state.Error = cause.Error()
@@ -723,24 +758,40 @@ func restoreDatabaseFile(databasePath, backupPath string) (string, error) {
 	if databasePath == "" || backupPath == "" || filepath.Clean(databasePath) == filepath.Clean(backupPath) {
 		return "", errors.New("database and migration backup paths must be different")
 	}
-	if _, err := os.Stat(backupPath); err != nil {
+	info, err := os.Stat(backupPath)
+	if err != nil {
 		return "", err
 	}
-	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
-		if err := os.Remove(databasePath + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return "", err
-		}
+	if !info.Mode().IsRegular() || info.Size() < 512 {
+		return "", errors.New("incomplete migration backup")
 	}
-	failedPath := ""
-	if _, err := os.Stat(databasePath); err == nil {
-		failedPath = fmt.Sprintf("%s.failed-%s", databasePath, time.Now().UTC().Format("20060102T150405.000000000Z"))
-		if err := os.Rename(databasePath, failedPath); err != nil {
-			return "", err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if err := RequireSpace(filepath.Dir(databasePath), info.Size()); err != nil {
 		return "", err
 	}
-	if err := copyFile(backupPath, databasePath); err != nil {
+	stage, err := os.CreateTemp(filepath.Dir(databasePath), ".faro-recovery-*")
+	if err != nil {
+		return "", err
+	}
+	temp := stage.Name()
+	defer os.Remove(temp)
+	if err := stage.Close(); err != nil {
+		return "", err
+	}
+	if err := copyFile(backupPath, temp); err != nil {
+		return "", err
+	}
+	if err := verifySQLiteSnapshot(temp); err != nil {
+		return "", err
+	}
+	// Called before opening the database or after closing the only writer.
+	// Preserve the failed image and its sidecars together for offline recovery.
+	failedPath := fmt.Sprintf("%s.failed-%s", databasePath, time.Now().UTC().Format("20060102T150405.000000000Z"))
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		if err := os.Rename(databasePath+suffix, failedPath+suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return failedPath, err
+		}
+	}
+	if err := os.Rename(temp, databasePath); err != nil {
 		return failedPath, err
 	}
 	return failedPath, nil
@@ -778,14 +829,13 @@ func recoverInterruptedMigration(dbPath string) error {
 		return nil
 	}
 	if state.BackupPath == "" {
-		state.Status = "failed"
 		state.Error = "an interrupted upgrade has no recovery backup; preserve the database and follow the documented manual recovery procedure"
 		state.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		_ = writeUpgradeState(upgradeStatePath(dbPath), state)
 		return fmt.Errorf("Faro database upgrade was interrupted and has no recovery backup; preserve %s and follow the documented manual recovery procedure", dbPath)
 	}
 	if _, err := restoreDatabaseFile(dbPath, state.BackupPath); err != nil {
-		state.Status = "failed"
+		// Retain the recovery pointer and retry on the next startup.
 		state.Error = fmt.Sprintf("automatic recovery of interrupted upgrade failed: %v", err)
 		state.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		_ = writeUpgradeState(upgradeStatePath(dbPath), state)

@@ -1,11 +1,12 @@
+import { StorageSettings } from "./StorageSettings";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "../components/ui/tabs";
 import { Checkbox } from "../components/ui/checkbox";
 import { Textarea } from "../components/ui/textarea";
 import { Input } from "../components/ui/input";
 import { Button } from "../components/ui/button";
-import { AlertTriangle, Cable, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock3, Code2, Cpu, Database, Download, Eye, EyeOff, FileArchive, Gauge, Globe2, HardDrive, Image, KeyRound, LockKeyhole, Network, RefreshCw, RotateCw, Router, Save, Server, ShieldCheck, Trash2, Upload, UserRound } from "lucide-react";
+import { AlertTriangle, Cable, Check, CheckCircle2, ChevronLeft, ChevronRight, Code2, Cpu, Database, Download, Eye, EyeOff, FileArchive, Gauge, Globe2, HardDrive, Image, KeyRound, LockKeyhole, Network, RefreshCw, RotateCw, Router, Save, Server, ShieldCheck, Upload, UserRound } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type SubmitEvent } from "react";
-import { api, type CoreDNSDiagnosticFile, type CoreDNSDiagnostics, type MaintenanceStatus, type PruneResult, type Setting } from "../api/client";
+import { api, type CoreDNSDiagnosticFile, type CoreDNSDiagnostics, type MaintenanceStatus, type Setting } from "../api/client";
 import { LoadingState } from "../components/LoadingState";
 import { RedundancySettings } from "../components/RedundancySettings";
 import { UnifiIntegration } from "../components/UnifiIntegration";
@@ -42,9 +43,6 @@ export function Settings({ settings, refresh, onManageUpstreams, onManageLocalNa
   const [maintenance, setMaintenance] = useState<MaintenanceStatus | null>(null);
   const [maintenanceLoading, setMaintenanceLoading] = useState(true);
   const [maintenanceError, setMaintenanceError] = useState("");
-  const [pruneDays, setPruneDays] = useState(30);
-  const [compact, setCompact] = useState(true);
-  const [pruneResult, setPruneResult] = useState<PruneResult | null>(null);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -75,8 +73,6 @@ export function Settings({ settings, refresh, onManageUpstreams, onManageLocalNa
   useEffect(() => {
     const values = Object.fromEntries(settings.map((setting) => [setting.key, setting.value]));
     setForm(values);
-    const days = Number(values.retention_days || 30);
-    if (Number.isFinite(days)) setPruneDays(days);
   }, [settings]);
 
   useEffect(() => {
@@ -116,40 +112,10 @@ export function Settings({ settings, refresh, onManageUpstreams, onManageLocalNa
     });
   }
 
-  async function saveRetention() {
-    const days = Number(form.retention_days || 30);
-    if (!Number.isInteger(days) || days < 1 || days > 3650) {
-      setActionState("error");
-      setMessage("Retention must be between 1 and 3650 days.");
-      return;
-    }
-    await runAction(async () => {
-      await api.updateSettings({ retention_days: String(days) });
-      setPruneDays(days);
-      await refresh();
-      await loadMaintenance();
-      return `Automatic retention set to ${days} days.`;
-    });
-  }
-
   async function reloadDNS() {
     await runAction(async () => {
       await api.reload();
       return "DNS engine reloaded successfully.";
-    });
-  }
-
-  async function pruneNow() {
-    if (!Number.isInteger(pruneDays) || pruneDays < 1 || pruneDays > 3650) {
-      setActionState("error");
-      setMessage("Prune age must be between 1 and 3650 days.");
-      return;
-    }
-    await runAction(async () => {
-      const result = await api.prune(pruneDays, compact);
-      setPruneResult(result);
-      await loadMaintenance();
-      return `Removed ${formatNumber(result.queries_deleted)} queries and ${formatNumber(result.events_deleted)} system events.`;
     });
   }
 
@@ -204,14 +170,7 @@ export function Settings({ settings, refresh, onManageUpstreams, onManageLocalNa
     maintenance={maintenance}
     maintenanceLoading={maintenanceLoading}
     maintenanceError={maintenanceError}
-    saveRetention={() => void saveRetention()}
-    pruneDays={pruneDays}
-    setPruneDays={setPruneDays}
-    compact={compact}
-    setCompact={setCompact}
-    prune={() => void pruneNow()}
     refreshMaintenance={() => void loadMaintenance()}
-    pruneResult={pruneResult}
     currentPassword={currentPassword}
     newPassword={newPassword}
     confirmPassword={confirmPassword}
@@ -243,14 +202,7 @@ type SettingsWorkspaceProps = {
   readonly maintenance: MaintenanceStatus | null;
   readonly maintenanceLoading: boolean;
   readonly maintenanceError: string;
-  readonly saveRetention: () => void;
-  readonly pruneDays: number;
-  readonly setPruneDays: (days: number) => void;
-  readonly compact: boolean;
-  readonly setCompact: (compact: boolean) => void;
-  readonly prune: () => void;
   readonly refreshMaintenance: () => void;
-  readonly pruneResult: PruneResult | null;
   readonly currentPassword: string;
   readonly newPassword: string;
   readonly confirmPassword: string;
@@ -315,7 +267,7 @@ function SettingsTabContent(props: SettingsWorkspaceProps) {
     case "redundancy":
       return <RedundancySettings />;
     case "data":
-      return <DataAndHealth maintenance={props.maintenance} loading={props.maintenanceLoading} error={props.maintenanceError} retentionDays={props.form.retention_days || "30"} setRetentionDays={(value) => props.setForm({ ...props.form, retention_days: value })} saveRetention={props.saveRetention} pruneDays={props.pruneDays} setPruneDays={props.setPruneDays} compact={props.compact} setCompact={props.setCompact} prune={props.prune} refresh={props.refreshMaintenance} busy={props.actionState === "working"} result={props.pruneResult} />;
+      return <DataAndHealth maintenance={props.maintenance} loading={props.maintenanceLoading} error={props.maintenanceError} refresh={props.refreshMaintenance} busy={props.actionState === "working"} />;
     case "advanced":
       return <AdvancedSettings />;
     case "integrations":
@@ -397,21 +349,12 @@ function PasswordField({ label, value, setValue, visible, autoComplete }: { read
   return <label className="account-password-field"><span>{label}</span><div><LockKeyhole size={17} aria-hidden="true" /><Input variant="embedded" type={visible ? "text" : "password"} value={value} onChange={(event) => setValue(event.target.value)} autoComplete={autoComplete} required /></div></label>;
 }
 
-function DataAndHealth({ maintenance, loading, error, retentionDays, setRetentionDays, saveRetention, pruneDays, setPruneDays, compact, setCompact, prune, refresh, busy, result }: {
+function DataAndHealth({ maintenance, loading, error, refresh, busy }: {
   readonly maintenance: MaintenanceStatus | null;
   readonly loading: boolean;
   readonly error: string;
-  readonly retentionDays: string;
-  readonly setRetentionDays: (value: string) => void;
-  readonly saveRetention: () => void;
-  readonly pruneDays: number;
-  readonly setPruneDays: (value: number) => void;
-  readonly compact: boolean;
-  readonly setCompact: (value: boolean) => void;
-  readonly prune: () => void;
   readonly refresh: () => void;
   readonly busy: boolean;
-  readonly result: PruneResult | null;
 }) {
   const storage = maintenance?.storage;
   const [backupPassphrase, setBackupPassphrase] = useState("");
@@ -488,39 +431,16 @@ function DataAndHealth({ maintenance, loading, error, retentionDays, setRetentio
         {error && <div className="settings-feedback error" role="alert"><AlertTriangle size={16} /><span>{error}</span></div>}
         <div className="maintenance-metrics">
           <HealthMetric icon={<Cpu size={18} />} label="App memory" value={maintenance ? formatBytes(maintenance.process_memory_bytes) : "—"} detail="Current Go heap" />
-          <HealthMetric icon={<HardDrive size={18} />} label="Database storage" value={storage ? formatBytes(storage.database_bytes) : "—"} detail={storage ? `${formatBytes(storage.database_reclaimable_bytes)} reclaimable` : "SQLite file allocation"} />
+          <HealthMetric icon={<HardDrive size={18} />} label="Database storage" value={storage ? formatBytes(storage.database_bytes) : "—"} detail={storage ? `${formatBytes(storage.database_reclaimable_bytes)} reusable` : "SQLite file allocation"} />
           <HealthMetric icon={<Database size={18} />} label="Activity records" value={storage ? formatNumber(storage.query_count + storage.event_count) : "—"} detail={storage ? `${formatNumber(storage.query_count)} DNS · ${formatNumber(storage.event_count)} system` : "Queries and system events"} />
         </div>
-        {storage?.activity_storage && storage.activity_storage.status !== "healthy" && <div className="activity-storage-status" role="status"><AlertTriangle size={17} /><div><strong>Activity storage: {storage.activity_storage.status === "paused" ? "Paused" : "Unavailable"}</strong><span>Reason: {storage.activity_storage.reason || "Database write failed"}. DNS resolution continues normally.</span></div></div>}
+        {storage?.activity_storage && storage.activity_storage.status !== "healthy" && <div className="activity-storage-status" role="status"><AlertTriangle size={17} /><div><strong>Activity storage: {storage.activity_storage.status === "paused" ? "Paused" : "Unavailable"}</strong><span>Reason: {storage.activity_storage.reason || "Database write failed"}. DNS can continue. Requests may be lost when logs rotate.</span></div></div>}
       </section>
 
-      <div className="maintenance-columns">
-        <section className="panel retention-panel">
-          <div className="maintenance-section-heading"><Clock3 size={19} /><div><h2>Automatic retention</h2><p>Faro removes expired DNS queries and system events on startup and every six hours.</p></div></div>
-          <label className="retention-days-field"><span>Keep logs for</span><div><Input variant="embedded" aria-label="Keep logs for days" type="number" min="1" max="3650" value={retentionDays} onChange={(event) => setRetentionDays(event.target.value)} /><span>days</span></div></label>
-          <Button variant="outline" type="button" className="secondary icon-text-button" onClick={saveRetention} disabled={busy}><Save size={16} /><span>Save retention</span></Button>
-          <div className="retention-status">
-            <SummaryRow label="Oldest DNS query" value={formatTimestamp(storage?.oldest_query)} />
-            <SummaryRow label="Last automatic cleanup" value={formatTimestamp(storage?.last_pruned_at)} />
-            <SummaryRow label="Last cleanup removed" value={storage ? `${formatNumber(storage.last_queries_deleted)} queries · ${formatNumber(storage.last_events_deleted)} events` : "—"} />
-          </div>
-        </section>
-
-        <section className="panel prune-panel">
-          <div className="maintenance-section-heading"><Trash2 size={19} /><div><h2>Prune database now</h2><p>Delete data older than the selected age. This does not change the automatic retention policy.</p></div></div>
-          <div className="prune-controls">
-            <label className="retention-days-field"><span>Delete logs older than</span><div><Input variant="embedded" aria-label="Delete logs older than days" type="number" min="1" max="3650" value={pruneDays} onChange={(event) => setPruneDays(Number(event.target.value))} /><span>days</span></div></label>
-            <label className="compact-toggle prune-compact"><Checkbox  checked={compact} onCheckedChange={(checked) => setCompact(checked)} /><span>Reclaim unused disk space after cleanup</span></label>
-          </div>
-          {result && <div className="prune-result"><strong>{formatNumber(result.queries_deleted + result.events_deleted)} rows removed</strong><span>{result.compacted ? `${formatBytes(result.reclaimed_bytes)} returned to disk.` : "Free pages retained for SQLite reuse."}</span></div>}
-          <div className="prune-action-footer">
-            <span>Only DNS query history and system events are removed.</span>
-            <Button variant="destructive" type="button" className="danger-outline icon-text-button" onClick={prune} disabled={busy}><Trash2 size={16} /><span>{busy ? "Pruning" : "Prune now"}</span></Button>
-          </div>
-        </section>
-      </div>
+      {storage?.policy && <StorageSettings storage={storage} refresh={refresh} loading={loading || backupBusy !== null} />}
 
       <section className="panel backup-panel">
+        {storage && storage.database_bytes > 4 * 1024 ** 3 && <p role="status">This database exceeds the 4 GiB portable backup limit. Make an offline SQLite backup before changing retention.</p>}
         <div className="maintenance-section-heading"><ShieldCheck size={20} /><div><h2>Encrypted backup & restore</h2><p>Download a portable copy of Faro's configuration, account, rules, records, and database history.</p></div></div>
         <div className="backup-security-note"><LockKeyhole size={16} /><span>Your passphrase encrypts the backup. Active sessions, cached icons, and buffered query logs are excluded.</span></div>
         {backupMessage && <output className={`backup-message ${backupMessage.tone}`}>{backupMessage.tone === "error" ? <AlertTriangle size={16} /> : <CheckCircle2 size={16} />}<span>{backupMessage.text}</span></output>}
@@ -529,7 +449,7 @@ function DataAndHealth({ maintenance, loading, error, retentionDays, setRetentio
             <div className="backup-card-heading"><FileArchive size={19} /><div><strong>Create encrypted backup</strong><span>Choose a unique passphrase. It is required to restore the file.</span></div></div>
             <label><span>Backup passphrase</span><Input type="password" minLength={12} autoComplete="new-password" value={backupPassphrase} onChange={(event) => setBackupPassphrase(event.target.value)} placeholder="At least 12 characters" /></label>
             <label><span>Confirm passphrase</span><Input type="password" minLength={12} autoComplete="new-password" value={backupConfirmation} onChange={(event) => setBackupConfirmation(event.target.value)} /></label>
-            <Button variant="outline" type="button" className="secondary icon-text-button" onClick={() => void exportBackup()} disabled={busy || backupBusy !== null}><Download size={16} /><span>{backupBusy === "export" ? "Encrypting backup" : "Download backup"}</span></Button>
+            <Button variant="outline" type="button" className="secondary icon-text-button" onClick={() => void exportBackup()} disabled={busy || backupBusy !== null || (storage?.database_bytes ?? 0) > 4 * 1024 ** 3}><Download size={16} /><span>{backupBusy === "export" ? "Encrypting backup" : "Download backup"}</span></Button>
           </div>
 
           <div className="backup-action-card restore-card">
@@ -735,18 +655,12 @@ function SummaryRow({ label, value }: { readonly label: string; readonly value: 
 
 function formatBytes(value: number) {
   if (!Number.isFinite(value) || value <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB"];
+  const units = ["B", "KiB", "MiB", "GiB"];
   const index = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
   const amount = value / 1024 ** index;
   return `${amount >= 10 || index === 0 ? amount.toFixed(0) : amount.toFixed(1)} ${units[index]}`;
 }
 
-function formatTimestamp(value?: string) {
-  if (!value) return "Not yet";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
 
 function formatDuration(seconds: number) {
   if (!Number.isFinite(seconds) || seconds < 0) return "unknown";

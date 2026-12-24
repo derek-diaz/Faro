@@ -60,3 +60,9 @@ export function recentClientQueries<T extends ClientQuery>(queries: T[], lanAddr
     return timestamp >= earliest && timestamp <= now + 1000;
   });
 }
+
+export function requestsForDevice<T extends ClientQuery>(queries: T[], target: string): T[] {
+  if (!target.trim()) return queries;
+  const address = normalizeLANAddress(target);
+  return address ? queries.filter(query => normalizeLANAddress(query.client_ip) === address) : [];
+}

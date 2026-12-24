@@ -6,7 +6,7 @@ Use this guide for Docker Compose. Unraid users should follow [the Unraid update
 
 ## Install the current release
 
-1. Download an encrypted backup and keep its passphrase.
+1. Download an encrypted backup and keep its passphrase, or [copy the full installation](backup-restore.md#make-a-complete-folder-copy) to another disk. Use the full copy for databases above 4 GiB. Before upgrading, preserve earlier migration archives and [prepare any custom archive mount](storage.md#optional-separate-backup-volume). Automatic backup cleanup starts with the updated server.
 2. Open a terminal in the folder containing your `docker-compose.yml`.
 3. Run:
 

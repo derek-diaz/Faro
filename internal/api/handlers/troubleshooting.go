@@ -52,6 +52,12 @@ func (handler *Handler) troubleshooting(w http.ResponseWriter, r *http.Request) 
 	}
 	handler.configMu.Lock()
 	defer handler.configMu.Unlock()
+	// A test can change the action available on Overview immediately.
+	defer func() {
+		handler.dashboardMu.Lock()
+		handler.dashboardCache = dashboardCacheEntry{}
+		handler.dashboardMu.Unlock()
+	}()
 	var input troubleshootingInput
 	if !decode(w, r, &input) {
 		return

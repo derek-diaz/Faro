@@ -69,8 +69,26 @@
     .onboarding-guided .onboarding-step { padding: 24px 18px; }
     .onboarding-guided .onboarding-actions > button { width: 100%; }
   }
+  @media (max-width: 680px) and (max-height: 760px), (max-width: 350px) {
+    .onboarding-guided .setup-rail ol { display: none; }
+    .onboarding-guided .onboarding-brand { padding-bottom: 0; }
+    .onboarding-guided .onboarding-step:has(.onboarding-config-fields) { gap: 10px; padding: 12px; }
+    .onboarding-step:has(.onboarding-config-fields) > header { padding-bottom: 10px; }
+    .onboarding-step:has(.onboarding-config-fields) > header p,
+    .onboarding-step > .onboarding-actions .onboarding-helper { display: none; }
+    .onboarding-config-fields { gap: 12px; }
+    .onboarding-defaults { padding: 10px 12px; }
+    .onboarding-defaults p { margin: 6px 0; }
+    .onboarding-guided .onboarding-step > .onboarding-actions { padding-top: 10px; }
+  }
   @media (pointer: coarse) {
     .onboarding-guided .faro-button, .auth-shell .faro-button, .onboarding-connection-details summary { min-height: 44px; }
     .public-appearance-control { min-width: 44px; }
+  }
+}
+
+@layer utilities {
+  @media (max-width: 900px) {
+    .public-appearance-control { color: var(--ink); background: var(--surface); }
   }
 }

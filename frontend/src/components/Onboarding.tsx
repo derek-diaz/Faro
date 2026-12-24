@@ -3,15 +3,16 @@ import { Input } from "./ui/input";
 import { Button } from "./ui/button";
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, Database, Gauge, LockKeyhole, Network, ShieldCheck } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type Blocklist, type DNSQuery, type EncryptedUpstreamEndpoint, type Setting } from "../api/client";
+import { api, type Blocklist, type EncryptedUpstreamEndpoint, type Setting } from "../api/client";
 import { blocklistCatalog } from "../data/blocklists";
 import { encryptedEndpointForAddresses, encryptedEndpointIndex, upstreamProviders } from "../data/upstreams";
 import { ProviderLogo } from "./ProviderLogo";
 import { SetupRail, setupStages } from "./SetupRail";
 import { AppearanceMenu } from "./AppearanceMenu";
 import { errorMessage, normalizeURL } from "../utils/formatting";
+import { ConnectionCheck, useConnectionCheck } from "./ConnectionCheck";
 import { DnsServerAddress } from "./DnsServerAddress";
-import { normalizeLANAddress, recentClientQueries, starterListScopeError, validSuffix } from "../utils/onboarding";
+import { normalizeLANAddress, starterListScopeError, validSuffix } from "../utils/onboarding";
 import type { ThemeMode } from "../theme";
 
 type OnboardingProps = {
@@ -49,9 +50,6 @@ export function Onboarding({ username, onComplete, onJoinExisting, themeMode, on
   const [loaded, setLoaded] = useState(false);
   const [encryptedEndpoints, setEncryptedEndpoints] = useState<EncryptedUpstreamEndpoint[]>([]);
   const [appliedAt, setAppliedAt] = useState(0);
-  const [checking, setChecking] = useState(false);
-  const [checkError, setCheckError] = useState("");
-  const [observed, setObserved] = useState<DNSQuery[] | null>(null);
 
   useEffect(() => {
     if (step === 1) heading.current?.focus();
@@ -163,20 +161,10 @@ export function Onboarding({ username, onComplete, onJoinExisting, themeMode, on
       }
       setLanAddress(normalizeLANAddress(lanAddress));
       setAppliedAt(Date.now());
-      setObserved(null);
-      setCheckError("");
       setStep(1);
     } catch (error_) {
       setError(errorMessage(error_, "Could not finish applying the configuration. Review the error and retry; installed lists will be reused."));
     } finally { setBusy(false); }
-  }
-
-  async function checkConnection() {
-    setChecking(true);
-    setCheckError("");
-    try { setObserved(recentClientQueries(await api.queries(), lanAddress, appliedAt)); }
-    catch (error_) { setObserved(null); setCheckError(errorMessage(error_, "Could not check DNS activity. Try again.")); }
-    finally { setChecking(false); }
   }
 
   async function finish() {
@@ -201,13 +189,13 @@ export function Onboarding({ username, onComplete, onJoinExisting, themeMode, on
           <section><h2>DNS providers</h2><UpstreamStep selected={selectedProfiles} setSelected={setSelectedProfiles} transport={upstreamTransport} setTransport={setUpstreamTransport} encryptedByAddress={encryptedByAddress} /><div className="onboarding-form-section"><label><span>Additional upstream addresses</span><Input value={customAddresses} onChange={(event) => setCustomAddresses(event.target.value)} placeholder="Comma-separated IP addresses" /><small>Standard DNS accepts custom resolvers. HTTPS requires an address supported by Faro’s provider catalog.</small></label></div></section>
           <section><h2>Starter protection</h2><ProtectionStep selected={protection} setSelected={setProtection} />{installed.length > 0 && <p className="onboarding-helper">Your {installed.length} installed {installed.length === 1 ? "list stays" : "lists stay"} in place. This choice adds or enables a starter list in Home.</p>}</section>
         </div>}
-      </fieldset> : <ConnectStep dnsAddress={lanAddress} suffix={localSuffix} providers={providerNames} transport={upstreamTransport} protection={selectedProtection.name} cache={cacheEnabled} cacheTTL={cacheTTL} checking={checking} busy={busy} observed={observed} checkError={checkError} finishError={error} onCheck={() => void checkConnection()} onFinish={() => void finish()} onEdit={() => { setError(""); setStep(0); }} />}
+      </fieldset> : <ConnectStep dnsAddress={lanAddress} suffix={localSuffix} providers={providerNames} transport={upstreamTransport} protection={selectedProtection.name} cache={cacheEnabled} cacheTTL={cacheTTL} since={appliedAt} busy={busy} finishError={error} onFinish={() => void finish()} onEdit={() => { setError(""); setStep(0); }} />}
       {step === 0 && error && <div className="onboarding-error" role="alert">{error}</div>}
-      {step === 0 && <div className="onboarding-join-existing"><span>Already have Faro running elsewhere?</span><Button variant="outline" type="button" className="secondary" onClick={onJoinExisting} disabled={busy}><Network size={16} />Join an existing Faro home</Button></div>}
       {step === 0 && <footer className="onboarding-actions">
         <span className="onboarding-helper">You can change these settings later.</span>
         <Button type="button" disabled={!loaded || busy} onClick={() => void applyConfiguration()}><span>{busy ? "Applying configuration…" : "Apply and connect"}</span><ArrowRight size={16} /></Button>
       </footer>}
+      {step === 0 && <div className="onboarding-join-existing"><span>Already have Faro running elsewhere?</span><Button variant="outline" type="button" className="secondary" onClick={onJoinExisting} disabled={busy}><Network size={16} />Join an existing Faro home</Button></div>}
     </div></section>
   </main>;
 }
@@ -258,34 +246,22 @@ type ConnectStepProps = {
   readonly protection: string;
   readonly cache: boolean;
   readonly cacheTTL: string;
-  readonly checking: boolean;
+  readonly since: number;
   readonly busy: boolean;
-  readonly observed: DNSQuery[] | null;
-  readonly checkError: string;
   readonly finishError: string;
-  readonly onCheck: () => void;
   readonly onFinish: () => void;
   readonly onEdit: () => void;
 };
 
-function ConnectStep({ dnsAddress, suffix, providers, transport, protection, cache, cacheTTL, checking, busy, observed, checkError, finishError, onCheck, onFinish, onEdit }: ConnectStepProps) {
-  const clients = Array.from(new Set(observed?.map((query) => query.client_ip) ?? []));
-  const hasActivity = clients.length > 0;
+function ConnectStep({ dnsAddress, suffix, providers, transport, protection, cache, cacheTTL, since, busy, finishError, onFinish, onEdit }: ConnectStepProps) {
+  const connection = useConnectionCheck(dnsAddress, since);
+  const { checking, hasActivity } = connection;
 
   return <div className="onboarding-connection">
     <section className="onboarding-connection-check" aria-label="Connect and check one device">
       <DnsServerAddress address={dnsAddress} />
       <p>Save the DNS setting, reconnect, and open a few websites on that device. Then check for recent requests.</p>
-      <Button type="button" variant={hasActivity ? "outline" : "default"} onClick={onCheck} disabled={checking || busy}>{checking ? "Checking DNS activity…" : "Check for DNS activity"}</Button>
-      <div className="onboarding-check-result" role="status" aria-atomic="true" aria-busy={checking}>
-        {checkError ? <p><strong>Couldn’t check DNS activity.</strong> {checkError}</p> : hasActivity ? <>
-          <p className="onboarding-observed"><CheckCircle2 size={18} />DNS activity observed from {clients.slice(0, 3).join(", ")}{clients.length > 3 ? ` and ${clients.length - 3} more` : ""}.</p>
-          <p>Latest request: <strong>{observed?.[0].domain}</strong>. Check that the client IP matches the device you tested.</p>
-        </> : observed && <>
-          <p><strong>No recent client requests found yet.</strong></p>
-          <p>Check the device’s DNS address, open another website, wait a few seconds, and try again. A VPN or private DNS can send requests elsewhere.</p>
-        </>}
-      </div>
+      <ConnectionCheck state={connection} busy={busy} setup />
       {finishError && <div className="onboarding-error" role="alert">{finishError}</div>}
       <footer className="onboarding-actions">
         <Button type="button" variant={hasActivity ? "default" : "outline"} disabled={busy || checking} onClick={onFinish}><CheckCircle2 size={16} />{busy ? "Finishing setup…" : hasActivity ? "Finish setup and open Faro" : "Finish setup and connect later"}</Button>

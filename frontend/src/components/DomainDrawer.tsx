@@ -1,3 +1,4 @@
+import { RuleReviewDialog } from "./RuleReviewDialog";
 import { DialogSurface } from "./DialogSurface";
 import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
@@ -16,15 +17,16 @@ const observedStatusStyles: Record<string, string> = {
 type DomainDrawerProps = {
   readonly domain: string | null;
   readonly onClose: () => void;
+  readonly onNavigate: (path: string) => void;
   readonly onChanged: () => Promise<void>;
 };
 
-export function DomainDrawer({ domain, onClose, onChanged }: DomainDrawerProps) {
+export function DomainDrawer({ domain, onClose, onNavigate, onChanged }: DomainDrawerProps) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [summary, setSummary] = useState<DomainSummary | null>(null);
   const [loading, setLoading] = useState(false);
-  const [busy, setBusy] = useState<"allow" | "block" | null>(null);
+  const [review, setReview] = useState<"allow" | "block" | null>(null);
 
   useEffect(() => {
     if (!domain) {
@@ -53,23 +55,6 @@ export function DomainDrawer({ domain, onClose, onChanged }: DomainDrawerProps) 
 
   const recentActivity = useMemo(() => groupRecentQueries(summary?.recent_queries ?? []), [summary?.recent_queries]);
   const latestQuery = summary?.recent_queries[0];
-
-  async function addRule(action: "allow" | "block") {
-    if (!domain) return;
-    setBusy(action);
-    setError("");
-    try {
-      if (action === "allow") await api.addAllow(domain);
-      else await api.addBlock(domain);
-      setSummary(await api.domainSummary(domain));
-      await onChanged();
-      setNotice(`Saved ${action} exception in Home. Historical results below describe earlier requests.`);
-    } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : "Could not save the exception.");
-    } finally {
-      setBusy(null);
-    }
-  }
 
   if (!domain) return null;
 
@@ -100,21 +85,17 @@ export function DomainDrawer({ domain, onClose, onChanged }: DomainDrawerProps) 
         {!loading && summary && (
           <div className="domain-inspector-body">
             <div className="domain-action-bar">
-              {(
-                <Button variant="default" type="button" onClick={() => void addRule("block")} disabled={busy !== null || Boolean(summary.current_home_decision.allowlist) || Boolean(summary.current_home_decision.manual_block)}>
-                  <Ban size={16} />
-                  <span>Block in Home</span>
-                </Button>
-              )}
-              {(
-                <Button variant="outline" type="button" className="secondary" onClick={() => void addRule("allow")} disabled={busy !== null || summary.home_allow_exception}>
-                  <ShieldCheck size={16} />
-                  <span>Allow in Home</span>
-                </Button>
-              )}
+              <Button variant="default" type="button" onClick={() => setReview("block")}>
+                <Ban size={16} />
+                <span>Block in Home</span>
+              </Button>
+              <Button variant="outline" type="button" className="secondary" onClick={() => setReview("allow")}>
+                <ShieldCheck size={16} />
+                <span>Allow in Home</span>
+              </Button>
             </div>
 
-            <p className="domain-action-context">Permanent changes above apply to Home. For a device's own protection, open its “Fix a broken site” tab.<br />Current Home policy: {summary.current_home_decision.reason || "No blocking rule matches."}{summary.current_home_decision.allowlist && <><br />An allow exception takes priority over blocks. Remove it in Protection or undo the temporary test before blocking.</>}</p>
+            <p className="domain-action-context">Permanent changes above apply to Home. For a device's own protection, open its “Fix a broken site” tab.<br />Current Home policy: {summary.current_home_decision.reason || "No blocking rule matches."}{summary.current_home_decision.allowlist && <><br />An allow exception takes priority over blocks. Review the exception before replacing it, or undo the temporary test on Overview.</>}</p>
             <section className="domain-overview" aria-label="Domain overview">
               <OverviewItem label="Queries today" value={summary.total_queries_today} />
               <OverviewItem label="Blocked today" value={summary.blocked_queries_today} />
@@ -165,6 +146,13 @@ export function DomainDrawer({ domain, onClose, onChanged }: DomainDrawerProps) 
           </div>
         )}
       </aside>
+      {review && <RuleReviewDialog home action={review} domain={domain} onClose={() => setReview(null)}
+        onNavigate={onNavigate} onSaved={message => {
+          setReview(null);
+          setNotice(message);
+          void api.domainSummary(domain).then(setSummary).catch(() => setError("Saved. Reopen this domain to refresh its current policy."));
+          void onChanged().catch(() => undefined);
+        }} />}
     </DialogSurface>
   );
 }

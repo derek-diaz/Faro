@@ -380,3 +380,29 @@ func TestEventsRangeFiltersRowsAndBuildsTimeline(t *testing.T) {
 		t.Fatalf("search ignored scope or time bounds: %s", response.Body.String())
 	}
 }
+
+func TestActivityTodayUsesDashboardBoundaryAndStableDevice(t *testing.T) {
+	h, _, device := troubleshootingFixture(t)
+	req := httptest.NewRequest(http.MethodGet, "/api/events?scope=blocked&range=today&detail=rows", nil)
+	req.Header.Set("X-Faro-Timezone", "America/Puerto_Rico")
+	start, err := time.Parse(time.RFC3339, todayStart(req))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, delta := range []time.Duration{-time.Second, 0} {
+		if _, err := h.store.DB.Exec(`INSERT INTO dns_queries(timestamp, client_ip, device_id, domain, query_type, action, source) VALUES(?,?,?,'broken.example','A','blocked','manual')`, start.Add(delta).Format(time.RFC3339), device.ClientIP, device.DeviceID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := httptest.NewRecorder()
+	h.events(res, req)
+	var result struct {
+		Items []struct {
+			DeviceID  int64  `json:"device_id"`
+			Timestamp string `json:"timestamp"`
+		}
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &result); err != nil || len(result.Items) != 1 || result.Items[0].DeviceID != device.DeviceID || result.Items[0].Timestamp != start.Format(time.RFC3339) {
+		t.Fatalf("wrong device or day: %s", res.Body)
+	}
+}

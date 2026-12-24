@@ -13,6 +13,7 @@ import { deviceDisplayName, deviceTypeIcon, formatLastSeen } from "../utils/devi
 const DeviceDrawer = lazy(() => import("../components/DeviceDrawer"));
 
 type DevicesProps = {
+  readonly activeToday: boolean;
   readonly protections: Protection[];
   readonly refresh: () => Promise<void>;
   readonly selectedDeviceRef: string | null;
@@ -34,7 +35,7 @@ function isDeviceSortKey(value: string): value is DeviceSortKey {
 
 const deviceTableFeatures = tableFeatures({ rowSortingFeature });
 
-export function Devices({ protections, refresh, selectedDeviceRef, onSelectDevice, view, onViewChange, onDomainSelect }: DevicesProps) {
+export function Devices({ activeToday, protections, refresh, selectedDeviceRef, onSelectDevice, view, onViewChange, onDomainSelect }: DevicesProps) {
   const [detail, setDetail] = useState<DeviceSummary | null>(null);
   const detailCache = useRef(new Map<string, DeviceSummary>());
   const detailSelection = useRef<{ reference: string; version: number; loaded: boolean } | null>(null);
@@ -47,7 +48,7 @@ export function Devices({ protections, refresh, selectedDeviceRef, onSelectDevic
   const [editing, setEditing] = useState(false);
   const [aliasSaving, setAliasSaving] = useState(false);
   const [search, setSearch] = useState("");
-  const [activityScope, setActivityScope] = useState<DeviceActivityScope>(view === "troubleshoot" ? "all" : "history");
+  const [activityScope, setActivityScope] = useState<DeviceActivityScope>(activeToday ? "today" : view === "troubleshoot" ? "all" : "history");
   const [sorting, setSorting] = useState<SortingState>([{ id: "device", desc: false }]);
   const [page, setPage] = useState(1);
   const [inventory, setInventory] = useState(emptyInventory);

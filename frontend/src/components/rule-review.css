@@ -1,0 +1,21 @@
+@layer components {
+  .faro-dialog-layer.rule-review-layer { display: grid; place-items: center; grid-template-columns: minmax(0, 1fr); }
+  .rule-review { width: min(100%, 32rem); background: var(--surface); color: var(--ink); border: 1px solid var(--border); padding: 22px; border-radius: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; overflow-wrap: anywhere; font-size: .9rem; line-height: 1.5; }
+  .rule-review header, .rule-review footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+  .rule-review header svg, .review-domain { color: var(--accent); }
+  .rule-review h2 { margin: 0; font-size: 1.125rem; font-weight: 600; }
+  .rule-review p { margin: 0; }
+  .rule-review label { display: grid; gap: 6px; }
+  .rule-review label select { width: 100%; }
+  .rule-review > button { justify-self: start; }
+  .review-scope, .review-warning { padding: 12px; background: var(--surface-muted); border-radius: 8px; }
+  .review-scope summary { color: var(--accent); padding: 7px 0; cursor: pointer; }
+  .review-scope ul { max-height: 9rem; overflow: auto; padding: 0 0 8px; margin: 0; }
+  .review-scope li { list-style: none; padding: 2px 0; }
+  .review-warning { background: var(--warn-soft); }
+  .rule-review footer { justify-content: flex-end; border-top: 1px solid var(--border); padding-top: 14px; }
+  @media (max-width: 520px) {
+    .rule-review { padding: 16px; }
+    .rule-review footer button { width: 100%; }
+  }
+}

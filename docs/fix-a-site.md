@@ -27,6 +27,8 @@ DNS and app caches can delay the effect. Closing the panel does not end the test
 
 ## 3. Keep or undo the change
 
+**Overview** lists active temporary exceptions with their protection, domains and time remaining. Choose **Review test** to reopen the device’s troubleshooting panel or **Undo test** to end that test immediately. An expired test drops off Overview automatically.
+
 1. If the test fixed the problem, choose **It helped — keep exceptions**.
 2. If it did not help, choose **Undo test**.
 3. Retry the site and check that the outcome matches your choice.

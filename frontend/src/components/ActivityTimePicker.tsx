@@ -6,7 +6,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "./ui/tabs";
 import { CalendarDays, ChevronDown, X } from "lucide-react";
 import { useState } from "react";
 
-export type ActivityTimeRangePreset = "all" | "15m" | "1h" | "4h" | "24h" | "7d" | "30d" | "90d" | "custom";
+export type ActivityTimeRangePreset = "all" | "today" | "15m" | "1h" | "4h" | "24h" | "7d" | "30d" | "90d" | "custom";
 
 export type ActivityTimeRange = {
   readonly preset: ActivityTimeRangePreset;
@@ -36,7 +36,7 @@ const relativeUnits: ReadonlyArray<{ readonly value: RelativeUnit; readonly labe
 ];
 
 const commonRanges: ReadonlyArray<CommonRange> = [
-  { label: "Today", getRange: () => calendarRange("today") },
+  { label: "Today", getRange: () => ({ preset: "today" }) },
   { label: "This week", getRange: () => calendarRange("week") },
   { label: "Last 15 minutes", getRange: () => ({ preset: "15m" }) },
   { label: "Last 24 hours", getRange: () => ({ preset: "24h" }) },
@@ -200,6 +200,7 @@ export function activityTimeRangeLabel(range: ActivityTimeRange) {
   }
   const labels: Record<ActivityTimeRangePreset, string> = {
     all: "All time",
+    today: "Today",
     "15m": "Last 15 minutes",
     "1h": "Last 1 hour",
     "4h": "Last 4 hours",
@@ -232,6 +233,7 @@ function calendarRange(kind: "today" | "week"): ActivityTimeRange {
 
 function rangeForAbsoluteEditor(range: ActivityTimeRange) {
   const to = range.to ? new Date(range.to) : new Date();
+  if (range.preset === "today") return { from: new Date(new Date(to).setHours(0, 0, 0, 0)), to };
   if (range.from) return { from: new Date(range.from), to };
   const milliseconds = presetDurations.find((option) => option.preset === range.preset)?.milliseconds ?? 24 * 60 * 60 * 1000;
   return { from: new Date(to.getTime() - milliseconds), to };

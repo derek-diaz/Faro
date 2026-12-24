@@ -31,7 +31,14 @@ func (handler *Handler) cachedDashboard(key string) (map[string]any, bool) {
 
 func (handler *Handler) rememberDashboard(key string, payload map[string]any) {
 	handler.dashboardMu.Lock()
-	handler.dashboardCache = dashboardCacheEntry{key: key, payload: payload, expiresAt: time.Now().Add(dashboardCacheTTL)}
+	expiry := time.Now().Add(dashboardCacheTTL)
+	trials, _ := payload["active_trials"].([]trialEntry)
+	for _, trial := range trials {
+		if end, err := time.Parse(time.RFC3339Nano, trial.ExpiresAt); err == nil && end.Before(expiry) {
+			expiry = end
+		}
+	}
+	handler.dashboardCache = dashboardCacheEntry{key: key, payload: payload, expiresAt: expiry}
 	handler.dashboardMu.Unlock()
 }
 
@@ -56,6 +63,11 @@ func (handler *Handler) dashboard(responseWriter http.ResponseWriter, request *h
 	defer release()
 	if payload, ok := handler.cachedDashboard(start); ok {
 		writeJSON(responseWriter, http.StatusOK, payload)
+		return
+	}
+	trials, err := handler.trialEntries(ctx, "julianday(t.expires_at) > julianday(?)", "now")
+	if err != nil {
+		writeError(responseWriter, err)
 		return
 	}
 	traffic, err := dashboardTrafficSummary(ctx, handler.store.DB, start)
@@ -117,6 +129,9 @@ func (handler *Handler) dashboard(responseWriter http.ResponseWriter, request *h
 		dnsMetricsAvailable: liveCache.available, dnsMetricsPending: metricsPending,
 	}
 	payload := map[string]any{
+		"storage_level":         handler.store.Monitor().Level,
+		"activity_storage":      handler.store.ActivityStorageStatus(),
+		"active_trials":         trials,
 		"total_queries_today":   total,
 		"active_devices_today":  activeDevices,
 		"observed_devices":      counts.deviceCount,

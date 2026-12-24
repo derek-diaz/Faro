@@ -1,0 +1,13 @@
+# Optional override. Prepare the host mount and its .faro-backups marker
+# before use. See docs/storage.md. Keep the live DB in faro-config.
+services:
+  faro:
+    environment:
+      FARO_MIGRATION_BACKUP_DIR: /migration-archive
+      FARO_REQUIRE_BACKUP_MOUNT: "1"
+    volumes:
+      - type: bind
+        source: /mnt/appdata/faro/migrations
+        target: /migration-archive
+        bind:
+          create_host_path: false

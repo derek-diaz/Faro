@@ -426,6 +426,8 @@ export default function AuthenticatedApp({ username, onSignedOut, themeMode, onT
             onDomainSelect={openDomain}
             onDeviceSelect={openDevice}
             onViewActivity={() => navigateToPage("queries")}
+            onToday={scope => navigate(scope === "devices" ? "/devices?active=today" : "/activity?range=today&scope=" + scope)}
+            onReviewTest={id => navigate(devicePath("id:" + id, "troubleshoot"))}
             onViewHour={(from, to) => navigate(trafficActivityPath(from, to))}
             onConnectionSettings={() => navigate("/settings#general")}
             onViewDnsHealth={() => navigate("/settings#data")}
@@ -442,6 +444,7 @@ export default function AuthenticatedApp({ username, onSignedOut, themeMode, onT
         return (
           <QueryLog
             query={routeQuery}
+            onNavigate={navigate}
             onRulesChanged={refreshRules}
             onViewActivity={() => navigateToPage("queries")}
             eventID={positiveID(params.get("event"))}
@@ -452,6 +455,7 @@ export default function AuthenticatedApp({ username, onSignedOut, themeMode, onT
       case "devices":
         return (
           <Devices
+            activeToday={params.get("active") === "today"}
             protections={protections.data ?? []}
             refresh={refreshDevices}
             view={deviceView}
@@ -521,7 +525,7 @@ export default function AuthenticatedApp({ username, onSignedOut, themeMode, onT
       )}
       <Suspense key={page} fallback={loadingPage}>{content}</Suspense>
       <Suspense fallback={null}>
-        {selectedDomain && <DomainDrawer key={selectedDomain} domain={selectedDomain} onClose={closeDomain} onChanged={refreshRules} />}
+        {selectedDomain && <DomainDrawer key={selectedDomain} domain={selectedDomain} onClose={closeDomain} onNavigate={navigate} onChanged={refreshRules} />}
         {searchSession && <GlobalSearch session={searchSession} onClose={closeSearch} onSelect={selectSearchResult} />}
         {notificationOpen && <NotificationDrawer
           open={notificationOpen}
@@ -594,7 +598,9 @@ function pushRoute(target: string, replace = false) {
   const current = window.location.pathname + window.location.search + window.location.hash;
   if (current === target && !window.history.state?.faroSearch) return;
   const oldHash = window.location.hash;
-  if (replace) window.history.replaceState({}, "", target);
-  else window.history.pushState({}, "", target);
+  const sameActivity = window.location.pathname === "/activity" && target.split("?")[0] === "/activity";
+  const state = sameActivity && window.history.state?.activity ? { activity: window.history.state.activity } : {};
+  if (replace) window.history.replaceState(state, "", target);
+  else window.history.pushState(state, "", target);
   if (oldHash !== window.location.hash) window.dispatchEvent(new Event("hashchange"));
 }

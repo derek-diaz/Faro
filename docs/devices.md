@@ -16,6 +16,8 @@
 4. Optionally add a location and notes or choose a type and icon. **Automatic** lets Faro identify the type.
 5. Choose **Save device** and check the inventory.
 
+While the device panel is open, you can switch to **Activity replay** or **Fix a broken site** and return to **Overview** without losing your edits. **Cancel** discards them. Save before closing the panel.
+
 Your manual identification takes precedence over automatic suggestions.
 
 ## Change its protection

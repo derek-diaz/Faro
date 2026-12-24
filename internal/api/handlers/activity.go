@@ -127,7 +127,14 @@ func (handler *Handler) events(responseWriter http.ResponseWriter, request *http
 		writeBadRequest(responseWriter, fmt.Errorf("search must be %d characters or fewer", maxActivitySearchLength))
 		return
 	}
-	window, err := parseActivityWindow(request.URL.Query())
+	values := request.URL.Query()
+	if values.Get("range") == "today" {
+		values.Set("range", "custom")
+		values.Set("from", todayStart(request))
+		// Include the current second for both SQLite and ISO timestamps.
+		values.Set("to", time.Now().UTC().Truncate(time.Second).Add(time.Second).Format(time.RFC3339))
+	}
+	window, err := parseActivityWindow(values)
 	if err != nil {
 		writeBadRequest(responseWriter, err)
 		return
@@ -561,6 +568,7 @@ type activityRecord struct {
 	latency          sql.NullFloat64
 	decisionReason   string
 	decisionMetadata string
+	deviceID         int64
 	deviceName       string
 	location         string
 }
@@ -609,7 +617,7 @@ func activityRecords(ctx context.Context, database *sql.DB, limit, offset int, s
 			&item.kind, &item.recordID, &item.recordKey, &item.timestamp, &item.eventType, &item.severity,
 			&item.title, &item.description, &item.clientIP, &item.domain, &item.metadata, &item.source,
 			&item.queryType, &item.action, &item.upstream, &item.rcode, &item.latency,
-			&item.decisionReason, &item.decisionMetadata, &item.deviceName, &item.location,
+			&item.decisionReason, &item.decisionMetadata, &item.deviceName, &item.location, &item.deviceID,
 		); err != nil {
 			return nil, err
 		}
@@ -654,7 +662,7 @@ func activityEventRecordsPart(search string, window activityWindow) (string, []a
 		       COALESCE(e.client_ip, '') AS client_ip, COALESCE(e.domain, '') AS domain,
 		       e.metadata AS metadata, e.source AS source,
 		       '' AS query_type, '' AS action, '' AS upstream, '' AS rcode, NULL AS latency_ms,
-		       '' AS decision_reason, '' AS decision_metadata, '' AS device_name, '' AS location
+		       '' AS decision_reason, '' AS decision_metadata, '' AS device_name, '' AS location, 0 AS device_id
 		FROM events e`
 	clauses, args := activityFilterClauses(search, []string{eventTitleField, eventDescriptionField, eventTypeField, eventDomainField, eventClientIPField}, eventTimestampField, window)
 	return activityWithClauses(query, "WHERE", clauses), args
@@ -692,7 +700,7 @@ func activityDeviceRecordsPart(search string, window activityWindow) (string, []
 		'device.first_seen' AS event_type, 'info' AS severity, '' AS title, '' AS description,
 		client_ip, '' AS domain, '' AS metadata, 'devices' AS source,
 		'' AS query_type, '' AS action, '' AS upstream, '' AS rcode, NULL AS latency_ms,
-		'' AS decision_reason, '' AS decision_metadata, device_name, location`, search, window)
+		'' AS decision_reason, '' AS decision_metadata, device_name, location, 0 AS device_id`, search, window)
 }
 
 func activityQueryRecordsPart(search, scope string, window activityWindow) (string, []any) {
@@ -700,11 +708,11 @@ func activityQueryRecordsPart(search, scope string, window activityWindow) (stri
 		SELECT 'query' AS kind, q.id AS record_id, CAST(q.id AS TEXT) AS record_key, q.timestamp,
 		       '' AS event_type, '' AS severity, '' AS title, '' AS description,
 		       q.client_ip AS client_ip, q.domain AS domain,
-		       q.decision_metadata AS metadata, q.source AS source,
+		       '' AS metadata, q.source AS source,
 		       q.query_type AS query_type, q.action AS action, q.upstream AS upstream, q.rcode AS rcode,
 		       q.latency_ms AS latency_ms, q.decision_reason AS decision_reason,
 		       q.decision_metadata AS decision_metadata,
-		       ` + queryDeviceNameField + ` AS device_name, '' AS location
+		       ` + queryDeviceNameField + ` AS device_name, '' AS location, COALESCE(q.device_id, 0) AS device_id
 		FROM dns_queries q`
 	clauses, args := activityQueryFilterClauses(search, window)
 	switch scope {
@@ -762,7 +770,7 @@ func activityRecordsUnionQuery(parts []string) string {
 	query := `
 		SELECT kind, record_id, record_key, timestamp, event_type, severity, title, description,
 		       client_ip, domain, metadata, source, query_type, action, upstream, rcode, latency_ms,
-		       decision_reason, decision_metadata, device_name, location
+		       decision_reason, decision_metadata, device_name, location, device_id
 		FROM faro_activity_records activity
 		ORDER BY timestamp DESC,
 		         CASE kind WHEN 'event' THEN 0 WHEN 'device' THEN 1 ELSE 2 END,
@@ -979,6 +987,7 @@ func queryRecordMap(record activityRecord) map[string]any {
 	}
 	return map[string]any{
 		"id":          fmt.Sprintf("query-%d", record.recordID),
+		"device_id":   record.deviceID,
 		"device_name": deviceName,
 		"timestamp":   record.timestamp,
 		"type":        eventType,
@@ -993,7 +1002,7 @@ func queryRecordMap(record activityRecord) map[string]any {
 			"latency_ms": nullableFloat(record.latency),
 			"upstream":   record.upstream,
 			"rcode":      record.rcode,
-			"decision":   metadataMap(record.decisionMetadata),
+			"decision":   fillDecision(metadataMap(record.decisionMetadata), record.decisionReason, record.upstream, record.rcode),
 		},
 		"source": record.source,
 	}

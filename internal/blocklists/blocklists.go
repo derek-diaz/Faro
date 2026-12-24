@@ -88,6 +88,17 @@ func (refresher Refresher) RefreshAndApply(ctx context.Context, id int64, apply 
 		}
 		return len(domains), nil
 	}
+	// A single transaction rewrites the old and new entries and their indexes.
+	// Reserve room for those pages before replacing the working list.
+	var estimate int64
+	for _, set := range [][]string{snapshot.domains, domains} {
+		for _, name := range set {
+			estimate += int64(4 * (len(name) + 32))
+		}
+	}
+	if err := db.RequireSpace(refresher.Store.Directory(), estimate); err != nil {
+		return 0, fmt.Errorf("keeping existing blocklist: %w", err)
+	}
 	if err := replaceDomains(ctx, tx, id, domains); err != nil {
 		return 0, err
 	}
@@ -221,6 +232,9 @@ func (manager *Manager) Run(ctx context.Context) {
 }
 
 func (manager *Manager) refreshDue(ctx context.Context) (failed bool) {
+	if manager.Store.Monitor().Level == "emergency" {
+		return true
+	}
 	age := manager.RefreshAge
 	if age <= 0 {
 		age = defaultRefreshAge

@@ -52,6 +52,15 @@ type decisionReader interface {
 // ExplainQueryForClient restricts local-record matches to the question's type.
 // An empty query type retains the domain overview used outside query history.
 func ExplainQueryForClient(ctx context.Context, database decisionReader, domain, clientIP, queryType string) DomainDecision {
+	return explainQuery(ctx, database, domain, clientIP, queryType, 0)
+}
+
+// ExplainProtection evaluates a selected profile independently of any device pause.
+func ExplainProtection(ctx context.Context, store *db.Store, domain string, profileID int64) DomainDecision {
+	return explainQuery(ctx, store.DB, domain, "", "", profileID)
+}
+
+func explainQuery(ctx context.Context, database decisionReader, domain, clientIP, queryType string, profileID int64) DomainDecision {
 	normalized, err := db.NormalizeDomain(domain)
 	if err != nil {
 		return DomainDecision{Action: "allowed"}
@@ -85,10 +94,10 @@ func ExplainQueryForClient(ctx context.Context, database decisionReader, domain,
 		LEFT JOIN device_addresses da ON da.address = ?
 		LEFT JOIN device_protection_memberships m ON m.protection_id = p.id AND m.device_id = da.device_id
 		LEFT JOIN device_protection_assignments legacy ON legacy.protection_id = p.id AND legacy.client_ip = ?
-		WHERE m.device_id IS NOT NULL OR legacy.client_ip IS NOT NULL OR p.is_default = 1
+		WHERE (? = 0 AND (m.device_id IS NOT NULL OR legacy.client_ip IS NOT NULL OR p.is_default = 1)) OR p.id = ?
 		ORDER BY CASE WHEN m.device_id IS NOT NULL THEN 0 WHEN legacy.client_ip IS NOT NULL THEN 1 ELSE 2 END
 		LIMIT 1
-	`, normalized, normalized, normalized, queryType, queryType, clientIP, clientIP).Scan(&protectionID, &protectionName, &pausedUntil, &scheduleEnabled, &scheduleDays, &scheduleStart, &scheduleEnd, &scheduleTimezone, &allowID, &manualID, &localID, &localType, &localValue)
+	`, normalized, normalized, normalized, queryType, queryType, clientIP, clientIP, profileID, profileID).Scan(&protectionID, &protectionName, &pausedUntil, &scheduleEnabled, &scheduleDays, &scheduleStart, &scheduleEnd, &scheduleTimezone, &allowID, &manualID, &localID, &localType, &localValue)
 	if err != nil {
 		var local LocalRecordMatch
 		if lookupErr := database.QueryRowContext(ctx, `SELECT id, type, value FROM dns_records WHERE hostname = ? AND (? = '' OR type = ?) ORDER BY id LIMIT 1`, normalized, queryType, queryType).Scan(&local.ID, &local.Type, &local.Value); lookupErr == nil {

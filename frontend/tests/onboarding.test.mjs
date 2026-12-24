@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeLANAddress, recentClientQueries, starterListScopeError, validSuffix } from "../src/utils/onboarding.ts";
+import { normalizeLANAddress, recentClientQueries, requestsForDevice, starterListScopeError, validSuffix } from "../src/utils/onboarding.ts";
 
 test("setup changes a starter source only when other protections cannot be affected", () => {
   const home = { id: 1, name: "Home", blocklist_ids: [10] };
@@ -43,4 +43,12 @@ test("connection checks require fresh client traffic after applying setup", () =
   const diagnostic = query({ domain: "faro-dns-test-123.invalid." });
   assert.deepEqual(recentClientQueries([valid, ipv6, stale, invalidTime, future, self, mappedSelf, loopback, diagnostic], "192.168.1.10", applied, now), [valid, ipv6]);
   assert.deepEqual(recentClientQueries([query({ timestamp: new Date(now - 360_000).toISOString() })], "192.168.1.10", now - 3_600_000, now), []);
+});
+
+test("connection checks distinguish a selected phone from other devices and normalize IPv6", () => {
+  const rows = [{ client_ip: "192.168.1.250" }, { client_ip: "fd00::25" }];
+  assert.deepEqual(requestsForDevice(rows, "192.168.1.25"), []);
+  assert.deepEqual(requestsForDevice(rows, "bad ip"), []);
+  assert.deepEqual(requestsForDevice(rows, "FD00:0::25"), [rows[1]]);
+  assert.deepEqual(requestsForDevice(rows, "  "), rows);
 });

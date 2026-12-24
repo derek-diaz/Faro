@@ -944,6 +944,15 @@ func (manager *Manager) validateWithCoreDNS(ctx context.Context, files map[strin
 	if err != nil {
 		return err
 	}
+	var required int64
+	for _, data := range staged {
+		required += int64(len(data))
+	}
+	if required > db.MiB {
+		if err := db.RequireSpace(stagingDir, required); err != nil {
+			return err
+		}
+	}
 	for name, content := range staged {
 		if err := os.WriteFile(filepath.Join(stagingDir, name), content, 0o600); err != nil {
 			return err
@@ -1217,6 +1226,17 @@ func env(key, fallback string) string {
 }
 
 func replaceWithRollback(dir string, files map[string][]byte, remove []string, backups map[string][]byte, touched []string) error {
+	var peak int64
+	for name, data := range files {
+		if !bytes.Equal(data, backups[name]) {
+			peak += int64(len(data))
+		}
+	}
+	if peak > db.MiB {
+		if err := db.RequireSpace(dir, peak); err != nil {
+			return err
+		}
+	}
 	writeNames := fileNames(files)
 	if len(writeNames) > 1 {
 		for index, name := range writeNames {

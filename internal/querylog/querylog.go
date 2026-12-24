@@ -430,11 +430,11 @@ func prepareEntry(entry logEntry, decision coredns.DomainDecision) pendingQuery 
 		when = time.Now().UTC()
 	}
 	source := sourceForEntry(entry, decision)
-	decision.Upstream = entry.upstream
-	decision.ResponseCode = entry.rcode
+	// Keep precision and rule provenance here. The result columns already store reason, upstream and rcode.
 	decision.CapturedAt = when.UTC().Format(time.RFC3339Nano)
 	decision.Confidence = decisionConfidence(source, entry.upstream)
-	decision.Reason = decisionReason(decision, source, entry.upstream)
+	reason := decisionReason(decision, source, entry.upstream)
+	decision.Reason = ""
 	metadata, err := json.Marshal(decision)
 	if err != nil {
 		metadata = []byte("{}")
@@ -443,7 +443,7 @@ func prepareEntry(entry logEntry, decision coredns.DomainDecision) pendingQuery 
 		timestamp:        when.UTC().Format(time.RFC3339),
 		action:           decision.Action,
 		source:           source,
-		decisionReason:   decision.Reason,
+		decisionReason:   reason,
 		decisionMetadata: string(metadata),
 	}
 }

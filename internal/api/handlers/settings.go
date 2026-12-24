@@ -41,6 +41,13 @@ func (handler *Handler) updateSettings(responseWriter http.ResponseWriter, reque
 	if !decode(responseWriter, request, &input) {
 		return
 	}
+	if _, changed := input["retention_days"]; changed {
+		if !handler.store.Maintenance.TryLock() {
+			writeBadRequest(responseWriter, errors.New("wait for maintenance to finish"))
+			return
+		}
+		defer handler.store.Maintenance.Unlock()
+	}
 	oldUpstream := settingValue(request.Context(), handler.store.DB, "upstream_dns")
 	oldTransport := settingValue(request.Context(), handler.store.DB, "upstream_transport")
 	previous := make(map[string]*string, len(input))

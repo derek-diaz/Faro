@@ -106,6 +106,7 @@ func New(store *db.Store, reloader CoreDNSManager, upstreams *upstreamhealth.Mon
 	mux.HandleFunc("/api/blocklists/", handler.blocklist)
 	mux.HandleFunc("/api/protections", handler.protections)
 	mux.HandleFunc("/api/protections/", handler.protection)
+	mux.HandleFunc("/api/rule-review", handler.ruleReview)
 	mux.HandleFunc("/api/allowlist", handler.allowlist)
 	mux.HandleFunc("/api/allowlist/", handler.allowlistEntry)
 	mux.HandleFunc("/api/blocklist-domains", handler.manualBlocklist)

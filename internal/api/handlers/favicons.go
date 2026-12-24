@@ -41,7 +41,7 @@ func (handler *Handler) favicon(responseWriter http.ResponseWriter, request *htt
 		methodNotAllowed(responseWriter)
 		return
 	}
-	if settingValue(request.Context(), handler.store.DB, "favicon_fetching_enabled") != "true" {
+	if !handler.store.ActivityStorageWriteAllowed() || settingValue(request.Context(), handler.store.DB, "favicon_fetching_enabled") != "true" {
 		// A disabled optional feature is an expected miss. Do not cache this
 		// response, so enabling it takes effect on the next request.
 		responseWriter.Header().Set("Cache-Control", "no-store")

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	farobackup "github.com/derek/faro/internal/backup"
+	"github.com/derek/faro/internal/db"
 )
 
 type backupPassphraseInput struct {
@@ -29,6 +30,11 @@ func (handler *Handler) backupExport(responseWriter http.ResponseWriter, request
 		writeBadRequest(responseWriter, errors.New("invalid backup request"))
 		return
 	}
+	if !handler.store.Maintenance.TryLock() {
+		writeBadRequest(responseWriter, errors.New("maintenance is running"))
+		return
+	}
+	defer handler.store.Maintenance.Unlock()
 	path, manifest, cleanup, err := handler.backups.Create(request.Context(), input.Passphrase)
 	if err != nil {
 		if len(input.Passphrase) < farobackup.MinPassphraseLength || len(input.Passphrase) > farobackup.MaxPassphraseLength {
@@ -70,6 +76,19 @@ func (handler *Handler) backupRestore(responseWriter http.ResponseWriter, reques
 	}
 	handler.configMu.Lock()
 	defer handler.configMu.Unlock()
+	if !handler.store.Maintenance.TryLock() {
+		writeBadRequest(responseWriter, errors.New("maintenance is running"))
+		return
+	}
+	defer handler.store.Maintenance.Unlock()
+	required := request.ContentLength
+	if required < 0 {
+		required = farobackup.MaxUploadBytes
+	}
+	if err := db.RequireSpace(os.TempDir(), 2*required); err != nil {
+		writeBadRequest(responseWriter, err)
+		return
+	}
 	request.Body = http.MaxBytesReader(responseWriter, request.Body, farobackup.MaxUploadBytes+(1<<20))
 	if err := request.ParseMultipartForm(32 << 20); err != nil {
 		writeBadRequest(responseWriter, errors.New("backup upload is invalid or too large"))
